@@ -48,7 +48,7 @@ void configuration::create(std::string_view dir, std::string_view gpg)
 
 	fsif::native_file cfg_file(utki::cat(dir, config_filename));
 
-	// TODO: check if file exists and only overwrite if --force
+	// TODO(6): check if file exists and only overwrite if --force
 
 	tml::write(cfg, cfg_file);
 }

@@ -41,7 +41,7 @@ using namespace aptian;
 /*
 For APT repository format info refer to: https://wiki.debian.org/DebianRepository/Format
 
-TODO: source repository is not supported at the moment, only binary.
+TODO(1): source repository is not supported at the moment, only binary.
 
 APT repository directory structure:
 
@@ -253,7 +253,7 @@ void add_packages_to_pool(utki::span<const unadded_package> packages, const repo
 		if (fsif::native_file(path).exists()) {
 			auto hashes = get_file_hashes(dirs, path);
 
-			// TODO: compare files byte by byte instead of comparing hashes
+			// TODO(2): compare files byte by byte instead of comparing hashes
 			if (hashes == p.hashes) {
 				std::cout << "package " << p.pkg.fields.filename
 						  << " already exists in the pool and has same hash sums, skip adding" << std::endl;
@@ -324,7 +324,7 @@ public:
 
 		auto& packages = this->get_arch(arch);
 
-		// TODO: use std::ranges::find_if() when ubuntu focal support can be dropped
+		// TODO(3): use std::ranges::find_if() when ubuntu focal support can be dropped
 		// NOLINTNEXTLINE(modernize-use-ranges, "ranges not supported in gcc from ubuntu focal")
 		auto i = std::find_if( //
 			packages.begin(),
@@ -360,7 +360,7 @@ public:
 				fsif::native_file packages_file(packages_path);
 				fsif::file::guard packages_file_guard(packages_file, fsif::mode::create);
 
-				// TODO: does Packages file have to be sorted by package name?
+				// TODO(4): does Packages file have to be sorted by package name?
 				packages_file.write(to_string(arch.second));
 			}
 

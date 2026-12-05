@@ -41,19 +41,21 @@ struct file_hashes {
 	}
 };
 
-// TODO: refactor, avoid keeping string_views, use strings
+// Holds parsed control info. Known/modeled fields are stored as std::string
+// members in `fields`; all other (not modeled) control lines are kept as-is
+// in `control` and re-emitted by to_string() preserving their original order.
 class package
 {
 	std::vector<std::string> control;
 
 public:
 	struct control_fields {
-		std::string_view package;
-		std::string_view version;
-		std::string_view architecture;
+		std::string package;
+		std::string version;
+		std::string architecture;
 
-		std::string_view source;
-		std::string_view filename;
+		std::string source;
+		std::string filename;
 	};
 
 private:
@@ -64,10 +66,9 @@ public:
 
 	package(std::string_view control);
 
-	package(const package&);
+	package(const package&) = default;
 
-	// no copy assignment, just in case. Was not needed so far.
-	package& operator=(const package&) = delete;
+	package& operator=(const package&) = default;
 
 	package(package&&) = default;
 	package& operator=(package&&) = default;
@@ -82,7 +83,12 @@ public:
 
 	bool operator==(const package& p) const
 	{
-		return this->control == p.control;
+		return this->control == p.control && //
+			this->fields.package == p.fields.package && //
+			this->fields.version == p.fields.version && //
+			this->fields.architecture == p.fields.architecture && //
+			this->fields.source == p.fields.source && //
+			this->fields.filename == p.fields.filename;
 	}
 };
 

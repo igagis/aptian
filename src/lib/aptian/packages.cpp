@@ -42,14 +42,29 @@ constexpr std::string_view architecture_entry = "Architecture: "sv;
 } // namespace
 
 package::package(std::string_view control) :
-	control(utki::split(control, '\n')),
-	fields(parse(this->control))
-{}
-
-package::package(const package& p) :
-	control(p.control),
-	fields(parse(this->control))
-{}
+	fields(parse(utki::span<const std::string>(utki::split(control, '\n'))))
+{
+	// keep only the lines that are not modeled by control_fields,
+	// modeled fields are stored in `fields` and re-emitted by to_string()
+	for (std::string_view line : utki::split(control, '\n')) {
+		if (line.empty()) {
+			// empty lines are record separators, not control content;
+			// keeping them would break serialization as a blank line
+			// in the middle of a package terminates it when parsing Packages file
+			continue;
+		}
+		if (
+			line.starts_with(package_entry) || //
+			line.starts_with(filename_entry) || //
+			line.starts_with(version_entry) || //
+			line.starts_with(source_entry) || //
+			line.starts_with(architecture_entry)
+		) {
+			continue;
+		}
+		this->control.emplace_back(line);
+	}
+}
 
 package::control_fields package::parse(utki::span<const std::string> control)
 {
@@ -95,6 +110,24 @@ std::string package::to_string() const
 {
 	std::stringstream ss;
 
+	// re-emit the modeled fields in canonical order,
+	// then the rest of the control lines as they were parsed
+	if (!this->fields.package.empty()) {
+		ss << package_entry << this->fields.package << '\n';
+	}
+	if (!this->fields.source.empty()) {
+		ss << source_entry << this->fields.source << '\n';
+	}
+	if (!this->fields.version.empty()) {
+		ss << version_entry << this->fields.version << '\n';
+	}
+	if (!this->fields.architecture.empty()) {
+		ss << architecture_entry << this->fields.architecture << '\n';
+	}
+	if (!this->fields.filename.empty()) {
+		ss << filename_entry << this->fields.filename << '\n';
+	}
+
 	for (const auto& line : this->control) {
 		ss << line << '\n';
 	}
@@ -113,14 +146,13 @@ std::string package::get_name() const
 
 void package::append(std::string_view pool_path, size_t size, const file_hashes& hashes)
 {
-	this->control.push_back(utki::cat(filename_entry, pool_path));
+	this->fields.filename = std::string(pool_path);
+
 	this->control.push_back(utki::cat(size_entry, size));
 	this->control.push_back(utki::cat(md5sum_entry, hashes.md5));
 	this->control.push_back(utki::cat(sha1_entry, hashes.sha1));
 	this->control.push_back(utki::cat(sha256_entry, hashes.sha256));
 	this->control.push_back(utki::cat(sha512_entry, hashes.sha512));
-
-	this->fields = parse(this->control);
 }
 
 namespace {

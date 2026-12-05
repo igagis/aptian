@@ -2,6 +2,9 @@
 #include <tst/check.hpp>
 
 #include <fsif/span_file.hpp>
+#include <fsif/native_file.hpp>
+
+#include <fstream>
 
 #include <aptian/packages.hpp>
 
@@ -65,13 +68,13 @@ const tst::set set("packages", [](tst::suite& suite){ // NOLINT
         tst::check_eq(packages[0].to_string(), expected[0].to_string());
         tst::check_eq(packages[1].to_string(), expected[1].to_string());
 
-        tst::check_eq(packages[0].fields.package, "libantigrain0-dbg"sv);
-        tst::check_eq(packages[0].fields.version, "2.8.7"sv);
-        tst::check_eq(packages[0].fields.filename, "pool/focal/main/liba/libantigrain/libantigrain0-dbg_2.8.7_amd64.deb"sv);
+        tst::check_eq(std::string(packages[0].fields.package), std::string("libantigrain0-dbg"));
+        tst::check_eq(std::string(packages[0].fields.version), std::string("2.8.7"));
+        tst::check_eq(std::string(packages[0].fields.filename), std::string("pool/focal/main/liba/libantigrain/libantigrain0-dbg_2.8.7_amd64.deb"));
 
-        tst::check_eq(packages[1].fields.package, "libaumiks-dev"sv);
-        tst::check_eq(packages[1].fields.version, "0.3.30"sv);
-        tst::check_eq(packages[1].fields.filename, "pool/focal/main/liba/libaumiks/libaumiks-dev_0.3.30_all.deb"sv);
+        tst::check_eq(std::string(packages[1].fields.package), std::string("libaumiks-dev"));
+        tst::check_eq(std::string(packages[1].fields.version), std::string("0.3.30"));
+        tst::check_eq(std::string(packages[1].fields.filename), std::string("pool/focal/main/liba/libaumiks/libaumiks-dev_0.3.30_all.deb"));
     });
 
     suite.add("package_copy_constructor", [](){
@@ -109,11 +112,230 @@ const tst::set set("packages", [](tst::suite& suite){ // NOLINT
         tst::check_ne(p1.fields.source.data(), p2.fields.source.data());
         tst::check_ne(p1.fields.filename.data(), p2.fields.filename.data());
 
-        tst::check_eq(p1.fields.package, "libantigrain0-dbg"sv);
-        tst::check_eq(p1.fields.version, "2.8.7"sv);
-        tst::check_eq(p1.fields.architecture, "amd64"sv);
-        tst::check_eq(p1.fields.source, "libantigrain"sv);
-        tst::check_eq(p1.fields.filename, "pool/focal/main/liba/libantigrain/libantigrain0-dbg_2.8.7_amd64.deb"sv);
+        tst::check_eq(std::string(p1.fields.package), std::string("libantigrain0-dbg"sv));
+        tst::check_eq(std::string(p1.fields.version), std::string("2.8.7"sv));
+        tst::check_eq(std::string(p1.fields.architecture), std::string("amd64"sv));
+        tst::check_eq(std::string(p1.fields.source), std::string("libantigrain"sv));
+        tst::check_eq(std::string(p1.fields.filename), std::string("pool/focal/main/liba/libantigrain/libantigrain0-dbg_2.8.7_amd64.deb"sv));
+    });
+
+    suite.add("package_append", [](){
+        aptian::package p(
+            "Package: libantigrain0-dbg\n"
+            "Version: 2.8.7\n"
+            "Architecture: amd64\n"
+        );
+
+        const aptian::file_hashes hashes{
+            .md5 = "1ce93b01faf88feb4603ab26d14ac9d8",
+            .sha1 = "c5537f5947cfdc8c91139cb35a7f6c35f56bffc1",
+            .sha256 = "b1f9a1227804979de77875a2d65096cd1e92cbacb409d31d8478384d6fecc9e2",
+            .sha512 = "cf98478027c4e054ee47f381cad2125454227eb68a9d20400da77a41989f59441d3d9b41216cd4dbe1eb337801b5996c1d897c8a7bf6f615a13979cb998b493b",
+        };
+
+        p.append("pool/focal/main/liba/libantigrain/libantigrain0-dbg_2.8.7_amd64.deb"sv, 167312, hashes);
+
+        tst::check_eq(std::string(p.fields.package), std::string("libantigrain0-dbg"));
+        tst::check_eq(std::string(p.fields.version), std::string("2.8.7"));
+        tst::check_eq(std::string(p.fields.architecture), std::string("amd64"));
+        tst::check_eq(std::string(p.fields.filename), std::string("pool/focal/main/liba/libantigrain/libantigrain0-dbg_2.8.7_amd64.deb"));
+
+        const auto str = p.to_string();
+        tst::check(str.find("Size: 167312\n"sv) != std::string::npos);
+        tst::check(str.find("Filename: pool/focal/main/liba/libantigrain/libantigrain0-dbg_2.8.7_amd64.deb\n"sv) != std::string::npos);
+        tst::check(str.find("MD5sum: " + hashes.md5 + "\n") != std::string::npos);
+        tst::check(str.find("SHA1: " + hashes.sha1 + "\n") != std::string::npos);
+        tst::check(str.find("SHA256: " + hashes.sha256 + "\n") != std::string::npos);
+        tst::check(str.find("SHA512: " + hashes.sha512 + "\n") != std::string::npos);
+    });
+
+    suite.add("add_new_package_roundtrip", [](){
+        // simulate the 'add' workflow: package parsed from control info,
+        // then file info appended, serialized into Packages file content,
+        // and parsed back - the result must be identical.
+        aptian::package original(
+            "Package: libantigrain0-dbg\n"
+            "Source: libantigrain\n"
+            "Version: 2.8.7\n"
+            "Architecture: amd64\n"
+            "Maintainer: Ivan Gagis <igagis@gmail.com>\n"
+            "Depends: libantigrain0 (= 2.8.7)\n"
+            "Description: debugging symbols for libantigrain0 package.\n"
+        );
+
+        const aptian::file_hashes hashes{
+            .md5 = "1ce93b01faf88feb4603ab26d14ac9d8",
+            .sha1 = "c5537f5947cfdc8c91139cb35a7f6c35f56bffc1",
+            .sha256 = "b1f9a1227804979de77875a2d65096cd1e92cbacb409d31d8478384d6fecc9e2",
+            .sha512 = "cf98478027c4e054ee47f381cad2125454227eb68a9d20400da77a41989f59441d3d9b41216cd4dbe1eb337801b5996c1d897c8a7bf6f615a13979cb998b493b",
+        };
+
+        original.append("pool/focal/main/liba/libantigrain/libantigrain0-dbg_2.8.7_amd64.deb"sv, 167312, hashes);
+
+        // serialize as it would be written to the Packages file
+        const auto packages_file_content = aptian::to_string(utki::make_span(&original, 1));
+
+        // parse it back
+        fsif::span_file fi(packages_file_content);
+        auto packages = aptian::read_packages_file(fi);
+
+        tst::check_eq(packages.size(), size_t(1));
+
+        const auto& p = packages[0];
+        tst::check_eq(std::string(p.fields.package), std::string("libantigrain0-dbg"));
+        tst::check_eq(std::string(p.fields.source), std::string("libantigrain"));
+        tst::check_eq(std::string(p.fields.version), std::string("2.8.7"));
+        tst::check_eq(std::string(p.fields.architecture), std::string("amd64"));
+        tst::check_eq(std::string(p.fields.filename), std::string("pool/focal/main/liba/libantigrain/libantigrain0-dbg_2.8.7_amd64.deb"));
+        tst::check_eq(p.get_name(), std::string("libantigrain"));
+
+        // unmodeled fields must survive the round trip too
+        const auto str = p.to_string();
+        tst::check(str.find("Maintainer: Ivan Gagis <igagis@gmail.com>\n") != std::string::npos);
+        tst::check(str.find("Depends: libantigrain0 (= 2.8.7)\n") != std::string::npos);
+        tst::check(str.find("Size: 167312\n") != std::string::npos);
+        tst::check(str.find("MD5sum: " + hashes.md5 + "\n") != std::string::npos);
+        tst::check(str.find("SHA1: " + hashes.sha1 + "\n") != std::string::npos);
+        tst::check(str.find("SHA256: " + hashes.sha256 + "\n") != std::string::npos);
+        tst::check(str.find("SHA512: " + hashes.sha512 + "\n") != std::string::npos);
+
+        // re-serialization must be stable (idempotent)
+        tst::check_eq(p.to_string(), str);
+
+        // and the parsed package must equal the original one
+        tst::check(p == original);
+    });
+
+    suite.add("parse_real_packages_file", [](){
+        // real-life Packages file from Debian stable main (first 50 packages),
+        // with multi-line fields (Tag:, Description-md5 continuation),
+        // different field order and no SHA1/SHA512 hashes.
+        // Locate it relative to this source file.
+        std::string path{__FILE__};
+        // strip file name, then ascend until sample_data is found
+        while (!path.empty() && path.back() != '/') {
+            path.pop_back();
+        }
+        std::string sample_path;
+        for (int i = 0; i < 5; ++i) {
+            const auto candidate = path + "samples/Packages.debian";
+            std::ifstream probe(candidate);
+            if (probe.good()) {
+                sample_path = candidate;
+                break;
+            }
+            path += "../";
+        }
+        if (sample_path.empty()) {
+            throw std::runtime_error("sample_data/Packages.debian not found relative to " + std::string(__FILE__));
+        }
+
+        fsif::native_file fi(sample_path);
+        auto packages = aptian::read_packages_file(fi);
+
+        tst::check(packages.size() > 0);
+
+        // first package in the file
+        const auto& p = packages[0];
+        tst::check_eq(std::string(p.fields.package), std::string("0ad"));
+        tst::check_eq(std::string(p.fields.version), std::string("0.27.0-2+b1"));
+        tst::check_eq(std::string(p.fields.architecture), std::string("amd64"));
+        tst::check_eq(std::string(p.fields.filename), std::string("pool/main/0/0ad/0ad_0.27.0-2+b1_amd64.deb"));
+        // Source field has version in parentheses, get_name() returns it as-is
+        tst::check_eq(p.get_name(), std::string("0ad (0.27.0-2)"));
+
+        // all packages must have required fields parsed
+        for (const auto& pkg : packages) {
+            tst::check(!pkg.fields.package.empty());
+            tst::check(!pkg.fields.version.empty());
+            tst::check(!pkg.fields.architecture.empty());
+            tst::check(!pkg.fields.filename.empty());
+        }
+
+        // round trip: serialization must re-parse to the same packages
+        const auto serialized = aptian::to_string(utki::make_span(packages));
+        fsif::span_file fi2(serialized);
+        auto packages2 = aptian::read_packages_file(fi2);
+        tst::check_eq(packages2.size(), packages.size());
+        for (size_t i = 0; i < packages.size(); ++i) {
+            tst::check(packages2[i] == packages[i]);
+        }
+    });
+
+    suite.add("package_get_name", [](){
+        aptian::package p_no_source(
+            "Package: libantigrain0-dbg\n"
+            "Version: 2.8.7\n"
+            "Architecture: amd64\n"
+        );
+        tst::check_eq(p_no_source.get_name(), std::string("libantigrain0-dbg"));
+
+        aptian::package p_with_source(
+            "Package: libantigrain0-dbg\n"
+            "Source: libantigrain\n"
+            "Version: 2.8.7\n"
+            "Architecture: amd64\n"
+        );
+        tst::check_eq(p_with_source.get_name(), std::string("libantigrain"));
+    });
+
+    suite.add("package_equality", [](){
+        const std::string control =
+            "Package: libantigrain0-dbg\n"
+            "Version: 2.8.7\n"
+            "Architecture: amd64\n";
+
+        aptian::package p1(control);
+        aptian::package p2(control);
+
+        tst::check(p1 == p2);
+
+        aptian::package p3(control + "Filename: pool/x.deb\n");
+        tst::check(!(p1 == p3));
+
+        const aptian::file_hashes h1{"a", "b", "c", "d"};
+        const aptian::file_hashes h2{"a", "b", "c", "d"};
+        const aptian::file_hashes h3{"a", "b", "c", "e"};
+        tst::check(h1 == h2);
+        tst::check(!(h1 == h3));
+    });
+
+    suite.add("package_invalid_control", [](){
+        // missing Package:
+        bool thrown = false;
+        try {
+            aptian::package p(
+                "Version: 2.8.7\n"
+                "Architecture: amd64\n"
+            );
+        } catch (const std::invalid_argument&) {
+            thrown = true;
+        }
+        tst::check(thrown);
+
+        // missing Version:
+        thrown = false;
+        try {
+            aptian::package p(
+                "Package: libantigrain0-dbg\n"
+                "Architecture: amd64\n"
+            );
+        } catch (const std::invalid_argument&) {
+            thrown = true;
+        }
+        tst::check(thrown);
+
+        // missing Architecture:
+        thrown = false;
+        try {
+            aptian::package p(
+                "Package: libantigrain0-dbg\n"
+                "Version: 2.8.7\n"
+            );
+        } catch (const std::invalid_argument&) {
+            thrown = true;
+        }
+        tst::check(thrown);
     });
 
     suite.add("package_move_constructor", [](){
@@ -140,13 +362,13 @@ const tst::set set("packages", [](tst::suite& suite){ // NOLINT
         aptian::package p2(std::move(p1));
 
         // NOLINTNEXTLINE(bugprone-use-after-move)
-        p1.fields.filename = ""sv;
+        p1.fields.filename = "";
 
-        tst::check_eq(p2.fields.package, "libantigrain0-dbg"sv);
-        tst::check_eq(p2.fields.version, "2.8.7"sv);
-        tst::check_eq(p2.fields.architecture, "amd64"sv);
-        tst::check_eq(p2.fields.source, "libantigrain"sv);
-        tst::check_eq(p2.fields.filename, "pool/focal/main/liba/libantigrain/libantigrain0-dbg_2.8.7_amd64.deb"sv);
+        tst::check_eq(std::string(p2.fields.package), std::string("libantigrain0-dbg"sv));
+        tst::check_eq(std::string(p2.fields.version), std::string("2.8.7"sv));
+        tst::check_eq(std::string(p2.fields.architecture), std::string("amd64"sv));
+        tst::check_eq(std::string(p2.fields.source), std::string("libantigrain"sv));
+        tst::check_eq(std::string(p2.fields.filename), std::string("pool/focal/main/liba/libantigrain/libantigrain0-dbg_2.8.7_amd64.deb"sv));
     });
 });
 }
