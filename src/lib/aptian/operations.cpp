@@ -81,7 +81,7 @@ constexpr std::string_view pubkey_gpg_filename = "pubkey.gpg"sv;
 namespace {
 std::string apt_pool_prefix(std::string_view package_name)
 {
-	ASSERT(!package_name.empty())
+	utki::assert(!package_name.empty());
 
 	constexpr auto lib_prefix_size = lib_prefix.size() + 1;
 	if (package_name.starts_with(lib_prefix) && package_name.size() >= lib_prefix_size) {
@@ -96,8 +96,8 @@ void aptian::init( //
 	std::string_view gpg
 )
 {
-	ASSERT(!dir.empty())
-	ASSERT(!gpg.empty())
+	utki::assert(!dir.empty());
+	utki::assert(!gpg.empty());
 
 	fsif::native_file dir_file(dir);
 
@@ -297,7 +297,7 @@ class architectures
 		}();
 
 		auto res = this->archs.insert(decltype(archs)::value_type(arch, std::move(packages)));
-		ASSERT(res.second)
+		utki::assert(res.second);
 
 		return res.first->second;
 	}
@@ -320,7 +320,7 @@ public:
 	{
 		const auto& arch = pkg.fields.architecture;
 
-		ASSERT(!arch.empty())
+		utki::assert(!arch.empty());
 
 		auto& packages = this->get_arch(arch);
 
@@ -574,10 +574,10 @@ void aptian::add(
 	utki::span<const std::string> package_paths
 )
 {
-	ASSERT(!dir.empty())
-	ASSERT(!dist.empty())
-	ASSERT(!comp.empty())
-	ASSERT(!package_paths.empty())
+	utki::assert(!dir.empty());
+	utki::assert(!dist.empty());
+	utki::assert(!comp.empty());
+	utki::assert(!package_paths.empty());
 
 	configuration config(dir);
 

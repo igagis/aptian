@@ -107,7 +107,7 @@ std::string package::get_name() const
 	if (!this->fields.source.empty()) {
 		return std::string(this->fields.source);
 	}
-	ASSERT(!this->fields.package.empty())
+	utki::assert(!this->fields.package.empty());
 	return std::string(this->fields.package);
 }
 
@@ -140,16 +140,16 @@ class parser
 				if (this->line_start) {
 					// package parsed
 					if (!this->buf.empty()) {
-						ASSERT(this->buf.back() == '\n')
+						utki::assert(this->buf.back() == '\n');
 						this->buf.pop_back();
 						this->packages.emplace_back(utki::make_string_view(this->buf));
 						this->buf.clear();
 						// std::cout << "package read:" << '\n';
 						// std::cout << this->packages.back().to_string();
 					}
-					ASSERT(this->buf.empty())
+					utki::assert(this->buf.empty());
 				} else {
-					ASSERT(!this->buf.empty())
+					utki::assert(!this->buf.empty());
 					this->buf.push_back(c);
 				}
 				this->line_start = true;
