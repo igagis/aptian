@@ -402,6 +402,95 @@ void handle_clean_command(utki::span<std::string_view> args)
 		lock_timeout
 	);
 }
+
+void handle_prune_command(utki::span<std::string_view> args)
+{
+	bool help = false;
+	std::string dir;
+	std::string dist;
+	std::string comp;
+	unsigned lock_timeout = 0;
+
+	clargs::parser p;
+
+	p.add( //
+		"help"s,
+		"show 'prune' command help information"s,
+		[&]() {
+			help = true;
+			p.stop();
+		}
+	);
+
+	p.add( //
+		'd',
+		"dir"s,
+		"path to base directory of APT repository"s,
+		[&](std::string_view v) {
+			dir = v;
+		}
+	);
+
+	p.add( //
+		"dist"s,
+		"name of *nix distribution, e.g. 'bookworm', 'jammy'; if not given, prune all distributions"s,
+		[&](std::string_view v) {
+			dist = v;
+		}
+	);
+
+	p.add( //
+		"comp"s,
+		"name of component, e.g. 'main'; if not given, prune all components"s,
+		[&](std::string_view v) {
+			comp = v;
+		}
+	);
+
+	p.add( //
+		"lock-timeout"s,
+		"lock waiting timeout in seconds, 0 means fail immediately if the repository is locked by another process"s,
+		[&](std::string_view v) {
+			try {
+				lock_timeout = static_cast<unsigned>(std::stoul(std::string(v)));
+			} catch (const std::exception&) {
+				throw std::invalid_argument(utki::cat("invalid --lock-timeout value: ", v));
+			}
+		}
+	);
+
+	p.parse(args);
+
+	if (help) {
+		std::cout << "prune APT repository" << '\n';
+		std::cout << '\n';
+		std::cout << "Removes all versions of each package except the latest one (the latest is determined" << '\n';
+		std::cout << "by Debian version comparison), and cleans up the orphaned package files from the pool." << '\n';
+		std::cout << '\n';
+		std::cout << "Usage:" << '\n';
+		std::cout << "  " << program_name << " prune [--dist=<distribution>] [--comp=<component>]" << '\n';
+		std::cout << "                                 [--lock-timeout=<seconds>] --dir=<repo-base-dir>" << '\n';
+		std::cout << '\n';
+		std::cout << "Options:" << '\n';
+		std::cout << p.description();
+		std::cout << '\n';
+		std::cout << "Example:" << '\n';
+		std::cout << "  " << program_name << " prune --dir=/var/www/repo/" << '\n';
+		std::cout << std::endl;
+		return;
+	}
+
+	if (dir.empty()) {
+		throw std::invalid_argument("--dir argument is not given");
+	}
+
+	prune( //
+		fsif::as_dir(dir),
+		dist,
+		comp,
+		lock_timeout
+	);
+}
 } // namespace
 
 namespace {
@@ -415,6 +504,8 @@ void handle_command(std::string_view command, utki::span<std::string_view> args)
 		handle_rm_command(args);
 	} else if (command == "clean") {
 		handle_clean_command(args);
+	} else if (command == "prune") {
+		handle_prune_command(args);
 	} else {
 		std::stringstream ss;
 		ss << "invalid commad given: " << command;
@@ -432,6 +523,7 @@ void print_commands_list()
 	std::cout << "  add    add debian packages to an APT repository" << "\n";
 	std::cout << "  rm     remove debian packages from an APT repository" << "\n";
 	std::cout << "  clean  remove unreferenced files from the pool" << "\n";
+	std::cout << "  prune  remove all but the latest version of each package" << "\n";
 }
 
 void print_help(std::string_view args_description)

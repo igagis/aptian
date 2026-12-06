@@ -343,6 +343,168 @@ void add_packages_to_pool(utki::span<const unadded_package> packages, const repo
 } // namespace
 
 namespace {
+
+// offset added to the ASCII value of non-letter characters so that they sort
+// after letters in the dpkg version comparison ordering
+constexpr int vercmp_nonletter_offset = 256;
+
+// maps a character to its ordering weight in dpkg version comparison: '~'
+// sorts before everything (including the end of string), the end of string
+// sorts before letters, and letters sort before all other characters
+int vercmp_order(char c)
+{
+	if (c == '~') {
+		return -1;
+	}
+	if (c == '\0') {
+		return 0;
+	}
+	if (std::isalpha(static_cast<unsigned char>(c))) {
+		return static_cast<int>(static_cast<unsigned char>(c));
+	}
+	return static_cast<int>(static_cast<unsigned char>(c)) + vercmp_nonletter_offset;
+}
+
+// compares two version fragments (an upstream version or a revision) according
+// to dpkg rules: the fragments are viewed as alternating runs of non-digit and
+// digit characters; non-digit runs are compared character-by-character using
+// vercmp_order(), and digit runs are compared as integers (leading zeros are
+// insignificant)
+int vercmp_part(std::string_view a, std::string_view b)
+{
+	size_t ia = 0;
+	size_t ib = 0;
+
+	for (;;) {
+		// compare the next run of non-digit characters (or the end of the strings)
+		for (;;) {
+			const char ca = ia < a.size() ? a[ia] : '\0';
+			const char cb = ib < b.size() ? b[ib] : '\0';
+
+			const bool a_nondigit = ca != '\0' && !std::isdigit(static_cast<unsigned char>(ca));
+			const bool b_nondigit = cb != '\0' && !std::isdigit(static_cast<unsigned char>(cb));
+
+			if (!a_nondigit && !b_nondigit) {
+				// both positions hold a digit (or both are at the end): the non-digit run is over
+				break;
+			}
+
+			const int oa = vercmp_order(ca);
+			const int ob = vercmp_order(cb);
+			if (oa != ob) {
+				return oa < ob ? -1 : 1;
+			}
+
+			ia += ca != '\0' ? 1 : 0;
+			ib += cb != '\0' ? 1 : 0;
+		}
+
+		// compare the next run of digit characters as integers
+		{
+			size_t da = 0;
+			while (ia + da < a.size() && std::isdigit(static_cast<unsigned char>(a[ia + da]))) {
+				++da;
+			}
+			size_t db = 0;
+			while (ib + db < b.size() && std::isdigit(static_cast<unsigned char>(b[ib + db]))) {
+				++db;
+			}
+
+			// strip leading zeros, then compare by significant-digit count, then lexicographically
+			size_t za = 0;
+			while (za < da && a[ia + za] == '0') {
+				++za;
+			}
+			size_t zb = 0;
+			while (zb < db && b[ib + zb] == '0') {
+				++zb;
+			}
+			const size_t na = da - za;
+			const size_t nb = db - zb;
+
+			if (na != nb) {
+				return na < nb ? -1 : 1;
+			}
+
+			const int cmp = std::char_traits<char>::compare(&a[ia + za], &b[ib + zb], na);
+			if (cmp != 0) {
+				return cmp < 0 ? -1 : 1;
+			}
+
+			ia += da;
+			ib += db;
+		}
+
+		// if both fragments are fully consumed, they are equal
+		if (ia >= a.size() && ib >= b.size()) {
+			return 0;
+		}
+	}
+}
+
+} // namespace
+
+int aptian::dpkg_vercmp(std::string_view v1, std::string_view v2)
+{
+	// the epoch is the leading number before the first ':', or 0 if absent.
+	// returns the epoch digits (leading zeros stripped, empty means 0) and sets rest
+	auto extract_epoch = [](std::string_view v, std::string_view& rest) {
+		size_t i = 0;
+		while (i < v.size() && std::isdigit(static_cast<unsigned char>(v[i]))) {
+			++i;
+		}
+		if (i < v.size() && v[i] == ':') {
+			rest = v.substr(i + 1);
+			auto digits = v.substr(0, i);
+			size_t z = 0;
+			while (z < digits.size() && digits[z] == '0') {
+				++z;
+			}
+			return std::string_view(digits.data() + z, digits.size() - z);
+		}
+		rest = v;
+		return std::string_view{};
+	};
+
+	std::string_view rest1;
+	std::string_view rest2;
+	const auto epoch1 = extract_epoch(v1, rest1);
+	const auto epoch2 = extract_epoch(v2, rest2);
+
+	// epochs are compared as integers (empty epoch means 0)
+	if (epoch1.size() != epoch2.size()) {
+		return epoch1.size() < epoch2.size() ? -1 : 1;
+	}
+	if (epoch1.size() > 0) {
+		// equal-length digit strings compare the same lexicographically and
+		// numerically, so string_view::compare() gives the numeric ordering
+		const int cmp = epoch1.compare(epoch2);
+		if (cmp != 0) {
+			return cmp < 0 ? -1 : 1;
+		}
+	}
+
+	// split the remainder into upstream version and revision at the last '-'
+	auto split_revision = [](std::string_view v) {
+		const auto dash = v.rfind('-');
+		if (dash == std::string_view::npos) {
+			return std::pair<std::string_view, std::string_view>{v, std::string_view{}};
+		}
+		return std::pair<std::string_view, std::string_view>{v.substr(0, dash), v.substr(dash + 1)};
+	};
+
+	const auto [up1, rev1] = split_revision(rest1);
+	const auto [up2, rev2] = split_revision(rest2);
+
+	int res = vercmp_part(up1, up2);
+	if (res != 0) {
+		return res;
+	}
+
+	return vercmp_part(rev1, rev2);
+}
+
+namespace {
 class architectures
 {
 	std::map<std::string, std::vector<package>, std::less<>> archs;
@@ -415,6 +577,48 @@ public:
 					++i;
 				}
 			}
+		}
+
+		return removed;
+	}
+
+	// removes all but the latest version of each package, the latest version is
+	// determined per architecture by dpkg version comparison; returns the removed
+	// packages. see https://github.com/igagis/aptian/issues/20
+	std::vector<package> prune_older_versions()
+	{
+		std::vector<package> removed;
+
+		for (auto& arch_packages : this->archs) {
+			const auto& arch = arch_packages.first;
+			auto& packages = arch_packages.second;
+
+			// find the latest version for each package name within this architecture
+			std::map<std::string, std::string, std::less<>> latest_version;
+			for (const auto& p : packages) {
+				auto i = latest_version.find(p.fields.package);
+				if (i == latest_version.end()) {
+					latest_version.emplace(p.fields.package, p.fields.version);
+				} else if (aptian::dpkg_vercmp(p.fields.version, i->second) > 0) {
+					i->second = p.fields.version;
+				}
+			}
+
+			// keep only the entries whose version is the latest for their package
+			std::vector<package> kept;
+			kept.reserve(packages.size());
+			for (auto& p : packages) {
+				const auto latest_it = latest_version.find(p.fields.package);
+				if (latest_it->second == p.fields.version) {
+					kept.emplace_back(std::move(p));
+				} else {
+					std::cout << "remove " << p.fields.package << "(version: " << p.fields.version
+							  << ", arch: " << arch << ")" << std::endl;
+					removed.emplace_back(std::move(p));
+				}
+			}
+
+			packages = std::move(kept);
 		}
 
 		return removed;
@@ -1114,22 +1318,12 @@ void prune_empty_subdirs(const std::filesystem::path& root)
 }
 } // namespace
 
-void aptian::clean( //
-	std::string_view dir,
-	std::string_view dist,
-	unsigned lock_timeout
-)
+namespace {
+
+// returns the list of dists to operate on. if dist is not empty, only that dist
+// is returned (throws if it does not exist), otherwise all dists under dists/
+std::vector<std::string> list_dists(const std::string& base, std::string_view dist)
 {
-	utki::assert(!dir.empty());
-
-	// validate that dir is an aptian repository: the ctor throws if aptian.conf
-	// is missing. the GPG key is not needed for cleaning, so the configuration
-	// object is not used any further
-	const configuration repo_config(dir);
-
-	const std::string base(dir);
-
-	// determine which distributions to clean
 	std::vector<std::string> dists;
 	if (!dist.empty()) {
 		auto dist_path = utki::cat(base, dists_subdir, fsif::as_dir(dist));
@@ -1157,6 +1351,113 @@ void aptian::clean( //
 			}
 		}
 	}
+	return dists;
+}
+
+// removes from pool/<dist>/ all files that are not referenced by any Packages
+// file of the dist, and prunes the directories that became empty.
+// NOTE: this function does NOT acquire the dist lock; the caller must hold it
+// (see https://github.com/igagis/aptian/issues/20).
+// returns the number of removed files
+size_t clean_dist_pool(const std::string& base, std::string_view dist)
+{
+	// collect all pool paths referenced by any Packages file of this dist.
+	// the Filename field holds the pool-relative path, e.g.
+	// "pool/focal/main/m/myci/myci_0.1.167_all.deb"
+	std::unordered_set<std::string> referenced;
+
+	auto dist_path = utki::cat(base, dists_subdir, fsif::as_dir(dist));
+
+	// iterate over all components of this dist
+	for (const auto& comp_entry : fsif::native_file(dist_path).list_dir()) {
+		if (!fsif::is_dir(comp_entry)) {
+			continue;
+		}
+
+		auto comp_path = utki::cat(dist_path, fsif::as_dir(fsif::as_file(comp_entry)));
+
+		for (const auto& f : fsif::native_file(comp_path).list_dir()) {
+			if (!fsif::is_dir(f) || !f.starts_with(binary_prefix)) {
+				continue;
+			}
+
+			auto packages_path = utki::cat(comp_path, f, packages_filename);
+
+			fsif::native_file packages_file(packages_path);
+			if (!packages_file.exists()) {
+				continue;
+			}
+
+			for (const auto& p : read_packages_file(packages_file)) {
+				if (!p.fields.filename.empty()) {
+					referenced.insert(p.fields.filename);
+				}
+			}
+		}
+	}
+
+	// walk pool/<dist>/ and remove files that are not referenced by any Packages file
+	auto pool_dist_path = utki::cat(base, pool_subdir, fsif::as_dir(dist));
+
+	fsif::native_file pool_dist_file(pool_dist_path);
+	if (!pool_dist_file.exists()) {
+		// no pool for this dist, nothing to clean
+		return 0;
+	}
+
+	size_t removed = 0;
+
+	for (const auto& entry : std::filesystem::recursive_directory_iterator(pool_dist_path)) {
+		if (!entry.is_regular_file()) {
+			continue;
+		}
+
+		// compute the path relative to the repo base to match the Filename
+		// field format. All paths returned by the iterator start with `base`,
+		// since pool_dist_path is built from `base`
+		auto path_str = entry.path().string();
+		if (!path_str.starts_with(base)) {
+			continue;
+		}
+		auto rel = path_str.substr(base.size());
+
+		if (referenced.contains(rel)) {
+			// still referenced, keep
+			continue;
+		}
+
+		// orphan file - remove it
+		std::cout << "remove orphan: " << rel << std::endl;
+		std::error_code ec;
+		std::filesystem::remove(entry.path(), ec);
+		if (!ec) {
+			++removed;
+		}
+	}
+
+	// prune directories that became empty after removing orphan files
+	prune_empty_subdirs(pool_dist_path);
+
+	return removed;
+}
+} // namespace
+
+void aptian::clean( //
+	std::string_view dir,
+	std::string_view dist,
+	unsigned lock_timeout
+)
+{
+	utki::assert(!dir.empty());
+
+	// validate that dir is an aptian repository: the ctor throws if aptian.conf
+	// is missing. the GPG key is not needed for cleaning, so the configuration
+	// object is not used any further
+	const configuration repo_config(dir);
+
+	const std::string base(dir);
+
+	const auto dists = list_dists(base, dist);
 
 	size_t total_removed = 0;
 
@@ -1169,83 +1470,7 @@ void aptian::clean( //
 			lock_timeout
 		);
 
-		// collect all pool paths referenced by any Packages file of this dist.
-		// the Filename field holds the pool-relative path, e.g.
-		// "pool/focal/main/m/myci/myci_0.1.167_all.deb"
-		std::unordered_set<std::string> referenced;
-
-		auto dist_path = utki::cat(base, dists_subdir, fsif::as_dir(d));
-
-		// iterate over all components of this dist
-		for (const auto& comp_entry : fsif::native_file(dist_path).list_dir()) {
-			if (!fsif::is_dir(comp_entry)) {
-				continue;
-			}
-
-			auto comp_path = utki::cat(dist_path, fsif::as_dir(fsif::as_file(comp_entry)));
-
-			for (const auto& f : fsif::native_file(comp_path).list_dir()) {
-				if (!fsif::is_dir(f) || !f.starts_with(binary_prefix)) {
-					continue;
-				}
-
-				auto packages_path = utki::cat(comp_path, f, packages_filename);
-
-				fsif::native_file packages_file(packages_path);
-				if (!packages_file.exists()) {
-					continue;
-				}
-
-				for (const auto& p : read_packages_file(packages_file)) {
-					if (!p.fields.filename.empty()) {
-						referenced.insert(p.fields.filename);
-					}
-				}
-			}
-		}
-
-		// walk pool/<dist>/ and remove files that are not referenced by any
-		// Packages file
-		auto pool_dist_path = utki::cat(base, pool_subdir, fsif::as_dir(d));
-
-		fsif::native_file pool_dist_file(pool_dist_path);
-		if (!pool_dist_file.exists()) {
-			// no pool for this dist, nothing to clean
-			continue;
-		}
-
-		size_t removed = 0;
-
-		for (const auto& entry : std::filesystem::recursive_directory_iterator(pool_dist_path)) {
-			if (!entry.is_regular_file()) {
-				continue;
-			}
-
-			// compute the path relative to the repo base to match the Filename
-			// field format. All paths returned by the iterator start with `base`,
-			// since pool_dist_path is built from `base`
-			auto path_str = entry.path().string();
-			if (!path_str.starts_with(base)) {
-				continue;
-			}
-			auto rel = path_str.substr(base.size());
-
-			if (referenced.contains(rel)) {
-				// still referenced, keep
-				continue;
-			}
-
-			// orphan file - remove it
-			std::cout << "remove orphan: " << rel << std::endl;
-			std::error_code ec;
-			std::filesystem::remove(entry.path(), ec);
-			if (!ec) {
-				++removed;
-			}
-		}
-
-		// prune directories that became empty after removing orphan files
-		prune_empty_subdirs(pool_dist_path);
+		const auto removed = clean_dist_pool(base, d);
 
 		if (removed > 0) {
 			std::cout << "dist " << d << ": removed " << removed << " orphan file(s)" << std::endl;
@@ -1258,6 +1483,132 @@ void aptian::clean( //
 		std::cout << "pool is clean" << std::endl;
 	} else {
 		std::cout << "removed " << total_removed << " orphan file(s) in total" << std::endl;
+	}
+
+	std::cout << "done" << std::endl;
+}
+
+void aptian::prune( //
+	std::string_view dir,
+	std::string_view dist,
+	std::string_view comp,
+	unsigned lock_timeout
+)
+{
+	utki::assert(!dir.empty());
+
+	const std::string base(dir);
+
+	// validate that dir is an aptian repository and obtain the GPG key needed to
+	// regenerate the release signatures after pruning
+	configuration config(dir);
+
+	const auto dists = list_dists(base, dist);
+
+	size_t total_pruned = 0;
+
+	for (const auto& d : dists) {
+		// lock the dist for the whole operation: the registry update must not race
+		// with concurrent add/rm, and the pool cleanup below must run while the
+		// lock is still held (clean_dist_pool() does not lock on its own).
+		// flock() locks are per open-file-description, so the lock cannot be
+		// released and re-acquired via aptian::clean() without a race window
+		dist_lock lock( //
+			utki::cat(base, dists_subdir, fsif::as_file(d), ".lock"),
+			lock_timeout
+		);
+
+		repo_dirs dirs = {
+			.base = base,
+			.dist_rel = utki::cat(dists_subdir, fsif::as_dir(d)),
+			.dist = utki::cat(base, dirs.dist_rel),
+			.comp = {},
+			.pool = utki::cat(pool_subdir, fsif::as_dir(d)),
+			.tmp = utki::cat(base, tmp_subdir)
+		};
+
+		// determine the components to prune
+		std::vector<std::string> comps;
+		if (!comp.empty()) {
+			auto comp_path = utki::cat(dirs.dist, fsif::as_dir(comp));
+			if (!fsif::native_file(comp_path).exists()) {
+				throw std::invalid_argument( //
+					utki::cat("component ", comp, " does not exist in dist ", d)
+				);
+			}
+			comps.emplace_back(comp);
+		} else {
+			comps = list_components(dirs);
+		}
+
+		size_t pruned = 0;
+
+		{
+			// modify the dist directory transactionally, so that a failure leaves
+			// the repository untouched (see dist_transaction)
+			dist_transaction transaction(std::filesystem::path(dirs.dist));
+
+			// redirect all dist modifications to the staging directory
+			auto staging_dirs = dirs;
+			staging_dirs.dist = fsif::as_dir(transaction.get_staging_path().string());
+
+			// list_archs() (used when regenerating the Release file) lists the
+			// binary-<arch> directories inside dirs.comp, so point it at a component
+			// directory. pruning never removes arch directories, so any component
+			// yields the correct set of architectures
+			if (comps.empty()) {
+				staging_dirs.comp = staging_dirs.dist;
+			} else {
+				staging_dirs.comp = utki::cat(staging_dirs.dist, fsif::as_dir(comps.front()));
+			}
+
+			for (const auto& c : comps) {
+				auto comp_path = utki::cat(staging_dirs.dist, fsif::as_dir(c));
+
+				if (!fsif::native_file(comp_path).exists()) {
+					continue;
+				}
+
+				architectures archs(comp_path);
+				archs.load_all_archs();
+
+				const auto removed = archs.prune_older_versions();
+				pruned += removed.size();
+
+				archs.write_packages();
+			}
+
+			// only regenerate the release file if something was actually pruned,
+			// to avoid unnecessarily re-signing and bumping the release date on a
+			// no-op run
+			if (pruned > 0) {
+				create_release_file(staging_dirs, d, config.get_gpg());
+			}
+		}
+
+		if (pruned == 0) {
+			std::cout << "dist " << d << ": nothing to prune" << std::endl;
+			continue;
+		}
+
+		// remove the .deb files of the pruned versions from the pool. this is done
+		// after the dist directory has been updated successfully, and reuses the
+		// clean logic: the pruned files are now unreferenced, so clean_dist_pool()
+		// removes them and prunes the emptied directories
+		const auto cleaned = clean_dist_pool(base, d);
+
+		std::filesystem::remove_all(dirs.tmp);
+
+		std::cout << "dist " << d << ": pruned " << pruned << " version(s), removed " << cleaned
+				  << " orphan file(s)" << std::endl;
+
+		total_pruned += pruned;
+	}
+
+	if (total_pruned == 0) {
+		std::cout << "nothing to prune" << std::endl;
+	} else {
+		std::cout << "pruned " << total_pruned << " version(s) in total" << std::endl;
 	}
 
 	std::cout << "done" << std::endl;

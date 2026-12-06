@@ -227,6 +227,74 @@ echo "$CLEAN_OUT" | grep -q "pool is clean" || {
 	exit 1
 }
 
+if command -v ar >/dev/null 2>&1 && command -v xz >/dev/null 2>&1; then
+	echo "== prune: keeps only the latest version (dpkg order, not string order) =="
+	# the repo currently has myci 0.1.167 (re-added by the clean test above).
+	# build two more versions: 0.1.169 and 0.1.9. by dpkg version comparison
+	# 0.1.169 is the latest (169 > 167 > 9), but as a plain string 0.1.9 sorts
+	# *after* 0.1.169, so keeping 0.1.169 (and dropping 0.1.9) proves that dpkg
+	# comparison is used rather than a string compare.
+	for v in 0.1.169 0.1.9; do
+		work="$TMP_DIR/prune-deb-$v"
+		rm -rf "$work" && mkdir -p "$work/ctrl"
+		(
+			cd "$work" &&
+			ar x "$DEB" &&
+			tar -C ctrl -xf control.tar.xz &&
+			sed -i "s/^Version: .*/Version: $v/" ctrl/control &&
+			tar -C ctrl -cf control.tar control &&
+			xz -f control.tar &&
+			ar rcs "$TMP_DIR/myci_${v}_all.deb" debian-binary control.tar.xz data.tar.xz
+		)
+		rm -rf "$work"
+	done
+
+	"$APTIAN" add --dir="$REPO_DIR" --dist=focal --comp=main "$TMP_DIR/myci_0.1.169_all.deb" >/dev/null 2>&1
+	"$APTIAN" add --dir="$REPO_DIR" --dist=focal --comp=main "$TMP_DIR/myci_0.1.9_all.deb" >/dev/null 2>&1
+
+	[ "$(grep -c '^Package: myci$' "$PACKAGES")" -eq 3 ] || {
+		echo "ERROR: three versions expected in Packages before prune" >&2
+		exit 1
+	}
+
+	PRUNE_OUT="$("$APTIAN" prune --dir="$REPO_DIR" --dist=focal --comp=main)"
+	echo "$PRUNE_OUT" | grep -q "pruned 2 version(s)" || {
+		echo "ERROR: prune should have reported pruning 2 versions" >&2
+		echo "$PRUNE_OUT" >&2
+		exit 1
+	}
+
+	# only the latest version (0.1.169) must remain in Packages
+	grep -q "^Version: 0.1.169$" "$PACKAGES" || {
+		echo "ERROR: latest version 0.1.169 should remain after prune" >&2
+		exit 1
+	}
+	if grep -q "^Version: 0.1.167$" "$PACKAGES" || grep -q "^Version: 0.1.9$" "$PACKAGES"; then
+		echo "ERROR: older versions should have been pruned" >&2
+		exit 1
+	fi
+
+	# the pruned .deb files must be removed from the pool, the latest must remain
+	test -f "$REPO_DIR/pool/focal/main/m/myci/myci_0.1.169_all.deb" || {
+		echo "ERROR: latest pool file should remain after prune" >&2
+		exit 1
+	}
+	if find "$REPO_DIR/pool" -name '*.deb' | grep -q -e 'myci_0.1.167' -e 'myci_0.1.9'; then
+		echo "ERROR: pruned pool .deb files should have been removed" >&2
+		exit 1
+	fi
+
+	echo "== prune: no-op reports 'nothing to prune' =="
+	PRUNE_OUT="$("$APTIAN" prune --dir="$REPO_DIR" --dist=focal --comp=main)"
+	echo "$PRUNE_OUT" | grep -q "nothing to prune" || {
+		echo "ERROR: prune should report 'nothing to prune' when only one version remains" >&2
+		echo "$PRUNE_OUT" >&2
+		exit 1
+	}
+else
+	echo "NOTE: ar/xz tools not available, skipping prune test"
+fi
+
 echo "== add must fail immediately when repository is locked =="
 if command -v flock >/dev/null 2>&1; then
 	# hold the lock file from another process for 2 seconds

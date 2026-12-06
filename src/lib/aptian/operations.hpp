@@ -61,4 +61,19 @@ void clean( //
 	unsigned lock_timeout = 0
 );
 
+void prune( //
+	std::string_view dir,
+	// distribution to prune; empty - prune all distributions
+	std::string_view dist,
+	// component to prune; empty - prune all components
+	std::string_view comp,
+	// lock waiting timeout in seconds; 0 - fail immediately if the repository is locked
+	unsigned lock_timeout = 0
+);
+
+// compares two Debian package version strings according to dpkg's version
+// comparison rules (epoch:upstream-revision).
+// returns a negative value if v1 < v2, zero if equal, positive if v1 > v2.
+int dpkg_vercmp(std::string_view v1, std::string_view v2);
+
 } // namespace aptian
