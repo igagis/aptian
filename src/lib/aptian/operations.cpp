@@ -68,6 +68,7 @@ dists
 			binary-<archs>
 				Packages
 				Packages.gz
+				Packages.xz
 		InRelease
 		Release
 		Release.gpg
@@ -467,6 +468,12 @@ public:
 
 			if (std::system(utki::cat("gzip --keep --force ", packages_path).c_str()) != 0) {
 				throw std::runtime_error(utki::cat("could not gzip ", packages_path, " file"));
+			}
+
+			// xz-compressed copy of the Packages file, see
+			// https://github.com/igagis/aptian/issues/1
+			if (std::system(utki::cat("xz --keep --force ", packages_path).c_str()) != 0) {
+				throw std::runtime_error(utki::cat("could not xz-compress ", packages_path, " file"));
 			}
 		}
 	}
