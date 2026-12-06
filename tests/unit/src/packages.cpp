@@ -4,7 +4,9 @@
 #include <fsif/span_file.hpp>
 #include <fsif/native_file.hpp>
 
+#include <filesystem>
 #include <fstream>
+#include <vector>
 
 #include <aptian/packages.hpp>
 
@@ -216,24 +218,33 @@ const tst::set set("packages", [](tst::suite& suite){ // NOLINT
         // real-life Packages file from Debian stable main (first 50 packages),
         // with multi-line fields (Tag:, Description-md5 continuation),
         // different field order and no SHA1/SHA512 hashes.
-        // Locate it relative to this source file.
-        std::string path{__FILE__};
-        // strip file name, then ascend until sample_data is found
-        while (!path.empty() && path.back() != '/') {
-            path.pop_back();
-        }
+        // Locate the sample Packages file. The test runner (prorab) changes the
+        // working directory to this module's makefile directory before running the
+        // test, and __FILE__ may be either absolute or relative to the build root
+        // depending on how the compiler was invoked, so search from both the source
+        // file's directory and the current working directory.
+        const std::vector<std::string> search_bases{
+            std::string(std::filesystem::path{__FILE__}.parent_path()) + '/',
+            std::filesystem::current_path().string() + '/',
+        };
         std::string sample_path;
-        for (int i = 0; i < max_sample_search_depth; ++i) {
-            const auto candidate = path + "samples/Packages.debian";
-            std::ifstream probe(candidate);
-            if (probe.good()) {
-                sample_path = candidate;
+        for (const auto& base : search_bases) {
+            std::string path = base;
+            for (int i = 0; i < max_sample_search_depth; ++i) {
+                const auto candidate = path + "samples/Packages.debian";
+                std::ifstream probe(candidate);
+                if (probe.good()) {
+                    sample_path = candidate;
+                    break;
+                }
+                path += "../";
+            }
+            if (!sample_path.empty()) {
                 break;
             }
-            path += "../";
         }
         if (sample_path.empty()) {
-            throw std::runtime_error("sample_data/Packages.debian not found relative to " + std::string(__FILE__));
+            throw std::runtime_error("samples/Packages.debian not found relative to " + std::string(__FILE__));
         }
 
         fsif::native_file fi(sample_path);
