@@ -397,7 +397,8 @@ public:
 				fsif::native_file packages_file(packages_path);
 				fsif::file::guard packages_file_guard(packages_file, fsif::mode::create);
 
-				// TODO(4): does Packages file have to be sorted by package name?
+				// NOTE: Packages file does not have to be sorted by package name:
+				// per Debian policy apt parses the file, it does not rely on ordering.
 				packages_file.write(to_string(arch.second));
 			}
 
