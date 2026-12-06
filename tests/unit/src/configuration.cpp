@@ -34,6 +34,8 @@ public:
 
 	temp_dir(const temp_dir&) = delete;
 	temp_dir& operator=(const temp_dir&) = delete;
+	temp_dir(temp_dir&&) = delete;
+	temp_dir& operator=(temp_dir&&) = delete;
 
 	// NOTE: trailing slash, as produced by fsif::as_dir()
 	std::string path_str() const

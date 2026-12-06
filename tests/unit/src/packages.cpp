@@ -11,6 +11,12 @@
 using namespace std::string_literals;
 using namespace std::string_view_literals;
 
+// size of the sample .deb file recorded in the test Packages entries
+constexpr size_t sample_deb_size = 167312;
+
+// maximum number of parent directories to ascend when searching for the sample data file
+constexpr int max_sample_search_depth = 5;
+
 namespace{
 const tst::set set("packages", [](tst::suite& suite){ // NOLINT
     suite.add("parse_2_packages", [](){
@@ -133,7 +139,7 @@ const tst::set set("packages", [](tst::suite& suite){ // NOLINT
             .sha512 = "cf98478027c4e054ee47f381cad2125454227eb68a9d20400da77a41989f59441d3d9b41216cd4dbe1eb337801b5996c1d897c8a7bf6f615a13979cb998b493b",
         };
 
-        p.append("pool/focal/main/liba/libantigrain/libantigrain0-dbg_2.8.7_amd64.deb"sv, 167312, hashes);
+        p.append("pool/focal/main/liba/libantigrain/libantigrain0-dbg_2.8.7_amd64.deb"sv, sample_deb_size, hashes);
 
         tst::check_eq(std::string(p.fields.package), std::string("libantigrain0-dbg"));
         tst::check_eq(std::string(p.fields.version), std::string("2.8.7"));
@@ -170,7 +176,7 @@ const tst::set set("packages", [](tst::suite& suite){ // NOLINT
             .sha512 = "cf98478027c4e054ee47f381cad2125454227eb68a9d20400da77a41989f59441d3d9b41216cd4dbe1eb337801b5996c1d897c8a7bf6f615a13979cb998b493b",
         };
 
-        original.append("pool/focal/main/liba/libantigrain/libantigrain0-dbg_2.8.7_amd64.deb"sv, 167312, hashes);
+        original.append("pool/focal/main/liba/libantigrain/libantigrain0-dbg_2.8.7_amd64.deb"sv, sample_deb_size, hashes);
 
         // serialize as it would be written to the Packages file
         const auto packages_file_content = aptian::to_string(utki::make_span(&original, 1));
@@ -217,7 +223,7 @@ const tst::set set("packages", [](tst::suite& suite){ // NOLINT
             path.pop_back();
         }
         std::string sample_path;
-        for (int i = 0; i < 5; ++i) {
+        for (int i = 0; i < max_sample_search_depth; ++i) {
             const auto candidate = path + "samples/Packages.debian";
             std::ifstream probe(candidate);
             if (probe.good()) {
@@ -293,9 +299,9 @@ const tst::set set("packages", [](tst::suite& suite){ // NOLINT
         aptian::package p3(control + "Filename: pool/x.deb\n");
         tst::check(!(p1 == p3));
 
-        const aptian::file_hashes h1{"a", "b", "c", "d"};
-        const aptian::file_hashes h2{"a", "b", "c", "d"};
-        const aptian::file_hashes h3{"a", "b", "c", "e"};
+        const aptian::file_hashes h1{.md5 = "a", .sha1 = "b", .sha256 = "c", .sha512 = "d"};
+        const aptian::file_hashes h2{.md5 = "a", .sha1 = "b", .sha256 = "c", .sha512 = "d"};
+        const aptian::file_hashes h3{.md5 = "a", .sha1 = "b", .sha256 = "c", .sha512 = "e"};
         tst::check(h1 == h2);
         tst::check(!(h1 == h3));
     });

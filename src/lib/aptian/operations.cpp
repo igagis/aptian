@@ -93,6 +93,12 @@ constexpr std::string_view release_filename = "Release"sv;
 constexpr std::string_view release_gpg_filename = "Release.gpg"sv;
 constexpr std::string_view inrelease_filename = "InRelease"sv;
 constexpr std::string_view pubkey_gpg_filename = "pubkey.gpg"sv;
+
+// lock file permissions: owner can read/write, everyone else can read
+constexpr int lock_file_mode = 0644;
+
+// interval between successive flock() retry attempts while waiting for the lock
+constexpr int lock_retry_interval_ms = 100;
 } // namespace
 
 namespace {
@@ -292,8 +298,12 @@ bool files_identical(std::string_view path1, std::string_view path2)
 		}
 		// NOTE: std::equal with explicit range instead of buf1 == buf2, because
 		// the buffers may hold stale data beyond num_bytes1 (last chunk is
-		// partial), and only the bytes actually read should be compared
-		if (!std::equal(buf1.begin(), std::next(buf1.begin(), num_bytes1), buf2.begin())) {
+		// partial), and only the bytes actually read should be compared.
+		// The cast is needed because std::next() takes a signed difference_type,
+		// while num_bytes1 is size_t; the cast is safe, as num_bytes1 never
+		// exceeds the size of the buffers
+		const auto num_bytes = static_cast<std::iter_difference_t<decltype(buf1.begin())>>(num_bytes1);
+		if (!std::equal(buf1.begin(), std::next(buf1.begin(), num_bytes), buf2.begin())) {
 			return false;
 		}
 	}
@@ -719,7 +729,8 @@ public:
 
 		std::string lock_path_str(lock_path);
 
-		this->fd = ::open(lock_path_str.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+		// NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg)
+		this->fd = ::open(lock_path_str.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, lock_file_mode);
 		if (this->fd == -1) {
 			throw std::runtime_error( //
 				utki::cat("could not open lock file ", lock_path_str, ": ", std::strerror(errno))
@@ -756,12 +767,16 @@ public:
 				);
 			}
 
-			std::this_thread::sleep_for(std::chrono::milliseconds(100));
+			std::this_thread::sleep_for(std::chrono::milliseconds(lock_retry_interval_ms));
 		}
 	}
 
 	dist_lock(const dist_lock&) = delete;
 	dist_lock& operator=(const dist_lock&) = delete;
+	// the lock is tied to the underlying file descriptor, moving it would
+	// require transferring the descriptor and the lock state, which is not needed
+	dist_lock(dist_lock&&) = delete;
+	dist_lock& operator=(dist_lock&&) = delete;
 
 	~dist_lock()
 	{
@@ -780,7 +795,7 @@ std::filesystem::path strip_trailing_separators(std::filesystem::path path)
 	while (s.size() > 1 && (s.back() == '/' || s.back() == '\\')) {
 		s.pop_back();
 	}
-	return std::filesystem::path(s);
+	return {s};
 }
 
 // Performs modifications to the dists/<dist> directory as a transaction:
@@ -825,6 +840,10 @@ public:
 
 	dist_transaction(const dist_transaction&) = delete;
 	dist_transaction& operator=(const dist_transaction&) = delete;
+	// the transaction holds filesystem state (staging/backup paths) tied to its
+	// lifetime, moving it would complicate the rollback logic, which is not needed
+	dist_transaction(dist_transaction&&) = delete;
+	dist_transaction& operator=(dist_transaction&&) = delete;
 
 	~dist_transaction()
 	{
@@ -1096,9 +1115,10 @@ void aptian::clean( //
 {
 	utki::assert(!dir.empty());
 
-	// validate that dir is an aptian repository (throws if aptian.conf is missing).
-	// the GPG key is not needed for cleaning, so the configuration is not retained
-	configuration{dir};
+	// validate that dir is an aptian repository: the ctor throws if aptian.conf
+	// is missing. the GPG key is not needed for cleaning, so the configuration
+	// object is not used any further
+	const configuration repo_config(dir);
 
 	const std::string base(dir);
 

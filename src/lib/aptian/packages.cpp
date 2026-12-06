@@ -138,10 +138,10 @@ std::string package::to_string() const
 std::string package::get_name() const
 {
 	if (!this->fields.source.empty()) {
-		return std::string(this->fields.source);
+		return {this->fields.source};
 	}
 	utki::assert(!this->fields.package.empty());
-	return std::string(this->fields.package);
+	return {this->fields.package};
 }
 
 void package::append(std::string_view pool_path, size_t size, const file_hashes& hashes)
