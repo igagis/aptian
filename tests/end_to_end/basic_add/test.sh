@@ -1,0 +1,108 @@
+#!/bin/sh
+#
+# End-to-end test for aptian: initialize a repo with a throwaway GPG key,
+# add a real .deb package, and verify the resulting repository structure.
+#
+# Usage: test.sh <path-to-aptian-binary>
+#
+set -eu
+
+APTIAN="$1"
+
+if [ ! -x "$APTIAN" ]; then
+	echo "ERROR: aptian binary not found or not executable: $APTIAN" >&2
+	exit 1
+fi
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+DEB="$SCRIPT_DIR/arm64/myci_0.1.167_all.deb"
+
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+
+# isolated GPG home with a throwaway key so we don't touch the user's keyring
+export GNUPGHOME="$TMP_DIR/gnupg"
+mkdir -p "$GNUPGHOME"
+chmod 700 "$GNUPGHOME"
+
+echo "== generating throwaway GPG key =="
+gpg --batch --quiet --gen-key <<EOF
+%no-protection
+Key-Type: RSA
+Key-Length: 2048
+Name-Real: aptian test
+Name-Email: aptian-test@example.com
+Expire-Date: 0
+%commit
+EOF
+
+GPG_KEY="$(gpg --list-keys --with-colons | awk -F: '/^fpr/{print $10; exit}')"
+if [ -z "$GPG_KEY" ]; then
+	echo "ERROR: failed to generate GPG key" >&2
+	exit 1
+fi
+
+REPO_DIR="$TMP_DIR/repo"
+mkdir -p "$REPO_DIR"
+
+echo "== aptian init =="
+"$APTIAN" init --dir="$REPO_DIR" --gpg="$GPG_KEY"
+
+test -f "$REPO_DIR/aptian.conf" || { echo "ERROR: aptian.conf not created" >&2; exit 1; }
+test -s "$REPO_DIR/pubkey.gpg" || { echo "ERROR: pubkey.gpg not created" >&2; exit 1; }
+
+echo "== aptian add =="
+"$APTIAN" add --dir="$REPO_DIR" --dist=focal --comp=main "$DEB"
+
+echo "== verifying repository structure =="
+
+PACKAGES="$REPO_DIR/dists/focal/main/binary-all/Packages"
+test -f "$PACKAGES" || { echo "ERROR: $PACKAGES not created" >&2; exit 1; }
+test -f "$PACKAGES.gz" || { echo "ERROR: $PACKAGES.gz not created" >&2; exit 1; }
+
+grep -q "^Package: myci$" "$PACKAGES" || { echo "ERROR: myci package not in Packages file" >&2; exit 1; }
+grep -q "^Version: 0.1.167$" "$PACKAGES" || { echo "ERROR: wrong version in Packages file" >&2; exit 1; }
+grep -q "^Architecture: all$" "$PACKAGES" || { echo "ERROR: wrong architecture in Packages file" >&2; exit 1; }
+grep -q "^Filename: pool/focal/main/m/myci/myci_0.1.167_all.deb$" "$PACKAGES" || { echo "ERROR: wrong Filename in Packages file" >&2; exit 1; }
+
+# hash sums in Packages must match the actual .deb file
+DEB_MD5="$(md5sum "$DEB" | cut -d' ' -f1)"
+grep -q "^MD5sum: $DEB_MD5$" "$PACKAGES" || { echo "ERROR: MD5sum in Packages file does not match the .deb" >&2; exit 1; }
+DEB_SIZE="$(stat -c%s "$DEB")"
+grep -q "^Size: $DEB_SIZE$" "$PACKAGES" || { echo "ERROR: Size in Packages file does not match the .deb" >&2; exit 1; }
+
+# package file must be copied into the pool
+test -f "$REPO_DIR/pool/focal/main/m/myci/myci_0.1.167_all.deb" || { echo "ERROR: package not copied into pool" >&2; exit 1; }
+
+# release files must exist
+test -s "$REPO_DIR/dists/focal/Release" || { echo "ERROR: Release not created" >&2; exit 1; }
+test -s "$REPO_DIR/dists/focal/Release.gpg" || { echo "ERROR: Release.gpg not created" >&2; exit 1; }
+test -s "$REPO_DIR/dists/focal/InRelease" || { echo "ERROR: InRelease not created" >&2; exit 1; }
+
+grep -q "^Suite: focal$" "$REPO_DIR/dists/focal/Release" || { echo "ERROR: wrong Suite in Release" >&2; exit 1; }
+grep -q "^Components: main$" "$REPO_DIR/dists/focal/Release" || { echo "ERROR: wrong Components in Release" >&2; exit 1; }
+grep -q "main/binary-all/Packages" "$REPO_DIR/dists/focal/Release" || { echo "ERROR: Packages not listed in Release" >&2; exit 1; }
+
+# the signature must be a valid GPG signature by our throwaway key
+gpg --verify "$REPO_DIR/dists/focal/Release.gpg" "$REPO_DIR/dists/focal/Release" 2>/dev/null || {
+	echo "ERROR: Release.gpg signature verification failed" >&2
+	exit 1
+}
+
+echo "== re-running init without --force must fail =="
+if "$APTIAN" init --dir="$REPO_DIR" --gpg="$GPG_KEY" >/dev/null 2>&1; then
+	echo "ERROR: re-init without --force should have failed" >&2
+	exit 1
+fi
+# config must be untouched
+grep -q "$GPG_KEY" "$REPO_DIR/aptian.conf" || { echo "ERROR: aptian.conf was modified by failed re-init" >&2; exit 1; }
+
+echo "== re-running init with --force must succeed =="
+"$APTIAN" init --dir="$REPO_DIR" --gpg="$GPG_KEY" --force
+test -f "$REPO_DIR/aptian.conf" || { echo "ERROR: aptian.conf not recreated with --force" >&2; exit 1; }
+
+echo "== re-running add must be idempotent (skip existing) =="
+"$APTIAN" add --dir="$REPO_DIR" --dist=focal --comp=main "$DEB"
+grep -c "^Package: myci$" "$PACKAGES" | grep -q "^1$" || { echo "ERROR: duplicate package entry after re-add" >&2; exit 1; }
+
+echo "basic_add end-to-end test PASSED"

@@ -28,7 +28,8 @@ namespace aptian {
 
 void init( //
 	std::string_view dir,
-	std::string_view gpg
+	std::string_view gpg,
+	bool force = false
 );
 
 void add( //

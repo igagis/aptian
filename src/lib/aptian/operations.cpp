@@ -93,7 +93,8 @@ std::string apt_pool_prefix(std::string_view package_name)
 
 void aptian::init( //
 	std::string_view dir,
-	std::string_view gpg
+	std::string_view gpg,
+	bool force
 )
 {
 	utki::assert(!dir.empty());
@@ -110,7 +111,7 @@ void aptian::init( //
 	std::cout << "initialize APT repository" << std::endl;
 
 	std::cout << "create configuration file" << std::endl;
-	configuration::create(dir, gpg);
+	configuration::create(dir, gpg, force);
 
 	auto pubkey_gpg_path = utki::cat(dir, pubkey_gpg_filename);
 	std::cout << "create " << pubkey_gpg_path << std::endl;

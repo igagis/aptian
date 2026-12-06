@@ -35,7 +35,7 @@ public:
 
 	std::string_view get_gpg();
 
-	static void create(std::string_view dir, std::string_view gpg);
+	static void create(std::string_view dir, std::string_view gpg, bool force = false);
 };
 
 } // namespace aptian

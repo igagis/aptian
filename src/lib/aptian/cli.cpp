@@ -43,6 +43,7 @@ namespace {
 void handle_init_command(utki::span<std::string_view> args)
 {
 	bool help = false;
+	bool force = false;
 	std::string dir;
 	std::string gpg;
 
@@ -54,6 +55,14 @@ void handle_init_command(utki::span<std::string_view> args)
 		[&]() {
 			help = true;
 			p.stop();
+		}
+	);
+
+	p.add( //
+		"force"s,
+		"overwrite existing configuration file if any"s,
+		[&]() {
+			force = true;
 		}
 	);
 
@@ -81,7 +90,7 @@ void handle_init_command(utki::span<std::string_view> args)
 		std::cout << "initialize APT repository" << '\n';
 		std::cout << '\n';
 		std::cout << "Usage:" << '\n';
-		std::cout << "  " << program_name << " init --dir=<base-repo-dir> --gpg=<gpg-key>" << '\n';
+		std::cout << "  " << program_name << " init [--force] --dir=<base-repo-dir> --gpg=<gpg-key>" << '\n';
 		std::cout << '\n';
 		std::cout << "Options:" << '\n';
 		std::cout << p.description();
@@ -99,7 +108,7 @@ void handle_init_command(utki::span<std::string_view> args)
 		throw std::invalid_argument("--gpg argument is not given");
 	}
 
-	init(fsif::as_dir(dir), gpg);
+	init(fsif::as_dir(dir), gpg, force);
 }
 } // namespace
 

@@ -42,13 +42,23 @@ configuration::configuration(std::string_view base_repo_dir) :
 	}())
 {}
 
-void configuration::create(std::string_view dir, std::string_view gpg)
+void configuration::create(std::string_view dir, std::string_view gpg, bool force)
 {
 	tml::forest cfg = {tml::tree("gpg"s, {tml::tree(gpg)})};
 
-	fsif::native_file cfg_file(utki::cat(dir, config_filename));
+	auto cfg_path = utki::cat(dir, config_filename);
 
-	// TODO(6): check if file exists and only overwrite if --force
+	fsif::native_file cfg_file(cfg_path);
+
+	if (cfg_file.exists() && !force) {
+		throw std::invalid_argument(
+			utki::cat(
+				"configuration file ",
+				cfg_path,
+				" already exists. Use --force to overwrite it."
+			)
+		);
+	}
 
 	tml::write(cfg, cfg_file);
 }
