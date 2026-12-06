@@ -41,4 +41,16 @@ void add( //
 	unsigned lock_timeout = 0
 );
 
+void rm( //
+	std::string_view dir,
+	std::string_view dist,
+	// component to remove from; empty - remove from all components
+	std::string_view comp,
+	// version to remove; empty - remove all versions of the package
+	std::string_view version,
+	utki::span<const std::string> package_names,
+	// lock waiting timeout in seconds; 0 - fail immediately if the repository is locked
+	unsigned lock_timeout = 0
+);
+
 } // namespace aptian

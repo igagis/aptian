@@ -369,6 +369,45 @@ public:
 		comp_dir(std::move(comp_dir))
 	{}
 
+	// loads all architectures that exist in the component directory
+	void load_all_archs()
+	{
+		for (const auto& f : fsif::native_file(this->comp_dir).list_dir()) {
+			if (fsif::is_dir(f) && f.starts_with(binary_prefix)) {
+				this->load_arch(fsif::as_file(f).substr(binary_prefix.size()));
+			}
+		}
+	}
+
+	// removes all entries matching the given package name and version
+	// (empty version matches any version) and returns the removed packages
+	std::vector<package> remove(std::string_view package_name, std::string_view version)
+	{
+		std::vector<package> removed;
+
+		for (auto& arch_packages : this->archs) {
+			const auto& arch = arch_packages.first;
+			auto& packages = arch_packages.second;
+
+			for (auto i = packages.begin(); i != packages.end();) {
+				if ( //
+					i->fields.package == package_name && //
+					(version.empty() || i->fields.version == version)
+				) {
+					std::cout << "remove " << i->fields.package << "(version: " << i->fields.version
+							  << ", arch: " << arch << ")" << std::endl;
+
+					removed.push_back(std::move(*i));
+					i = packages.erase(i);
+				} else {
+					++i;
+				}
+			}
+		}
+
+		return removed;
+	}
+
 	void add(package pkg)
 	{
 		const auto& arch = pkg.fields.architecture;
@@ -887,6 +926,132 @@ void aptian::add( //
 		add_to_architectures(std::move(unadded_packages), staging_dirs);
 
 		create_release_file(staging_dirs, dist, config.get_gpg());
+	}
+
+	std::filesystem::remove_all(dirs.tmp);
+
+	std::cout << "done" << std::endl;
+}
+
+void aptian::rm( //
+	std::string_view dir,
+	std::string_view dist,
+	std::string_view comp,
+	std::string_view version,
+	utki::span<const std::string> package_names,
+	unsigned lock_timeout
+)
+{
+	utki::assert(!dir.empty());
+	utki::assert(!dist.empty());
+	utki::assert(!package_names.empty());
+
+	// lock the dist before accessing the repository, so that concurrent runs
+	// do not interfere with each other
+	dist_lock lock( //
+		utki::cat(dir, dists_subdir, fsif::as_file(dist), ".lock"),
+		lock_timeout
+	);
+
+	configuration config(dir);
+
+	repo_dirs dirs = {
+		.base = std::string(dir),
+		.dist_rel = utki::cat(dists_subdir, fsif::as_dir(dist)),
+		.dist = utki::cat(dir, dirs.dist_rel),
+		.comp = utki::cat(dirs.dist, fsif::as_dir(comp)),
+		.pool = utki::cat(pool_subdir, fsif::as_dir(dist), fsif::as_dir(comp)),
+		.tmp = utki::cat(dir, tmp_subdir)
+	};
+
+	if (!fsif::native_file(dirs.dist).exists()) {
+		throw std::invalid_argument( //
+			utki::cat("dist directory ", dirs.dist_rel, " does not exist")
+		);
+	}
+
+	// determine the components to process
+	std::vector<std::string> comps;
+	if (!comp.empty()) {
+		comps.emplace_back(comp);
+	} else {
+		comps = list_components(dirs);
+	}
+
+	std::vector<std::string> matched_names;
+	std::vector<std::string> removed_pool_files;
+
+	{
+		// modify the dist directory transactionally
+		dist_transaction transaction(std::filesystem::path(dirs.dist));
+
+		// redirect all dist modifications to the staging directory
+		auto staging_dirs = dirs;
+		staging_dirs.dist = fsif::as_dir(transaction.get_staging_path().string());
+
+		for (const auto& c : comps) {
+			auto comp_path = utki::cat(staging_dirs.dist, fsif::as_dir(c));
+
+			if (!fsif::native_file(comp_path).exists()) {
+				if (!comp.empty()) {
+					// explicitly requested component does not exist
+					throw std::invalid_argument( //
+						utki::cat("component ", c, " does not exist in dist ", dist)
+					);
+				}
+				continue;
+			}
+
+			architectures archs(comp_path);
+			archs.load_all_archs();
+
+			for (const auto& name : package_names) {
+				auto removed = archs.remove(name, version);
+				if (removed.empty()) {
+					continue;
+				}
+
+				if (std::ranges::find(matched_names, name) == matched_names.end()) {
+					matched_names.emplace_back(name);
+				}
+
+				for (auto& p : removed) {
+					// Filename field holds the pool-relative path of the package file
+					removed_pool_files.emplace_back(p.fields.filename);
+				}
+			}
+
+			archs.write_packages();
+		}
+
+		if (matched_names.empty()) {
+			throw std::invalid_argument("no matching packages found");
+		}
+
+		// warn about the requested package names that were not found
+		for (const auto& name : package_names) {
+			if (std::ranges::find(matched_names, name) == matched_names.end()) {
+				std::cout << "warning: package " << name << " not found" << std::endl;
+			}
+		}
+
+		create_release_file(staging_dirs, dist, config.get_gpg());
+	}
+
+	// remove the package files from the pool. NOTE: this is done after the
+	// dist directory has been updated successfully, so that a failure here
+	// leaves orphan files in the pool (harmless) instead of dangling
+	// references in the Packages file (corrupt repository)
+	for (const auto& filename : removed_pool_files) {
+		auto path = utki::cat(dirs.base, filename);
+		if (std::filesystem::remove(path)) {
+			std::cout << "remove from pool: " << filename << std::endl;
+
+			// remove the package directory if it became empty;
+			// non-throwing variant, since the directory may still hold other versions
+			std::error_code ec;
+			std::filesystem::remove(fsif::dir(path), ec);
+		}
 	}
 
 	std::filesystem::remove_all(dirs.tmp);

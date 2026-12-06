@@ -124,6 +124,52 @@ mv "$DEB.bak" "$DEB"
 # restore the pool file to its original content for cleanliness
 cp "$DEB" "$POOL_DEB"
 
+echo "== rm: nonexistent package must fail =="
+if "$APTIAN" rm --dir="$REPO_DIR" --dist=focal --comp=main nosuchpkg >/dev/null 2>&1; then
+	echo "ERROR: rm of a nonexistent package should have failed" >&2
+	exit 1
+fi
+
+# create a second version of the package to test version handling
+DEB2="$TMP_DIR/myci_0.1.168_all.deb"
+if command -v ar >/dev/null 2>&1 && command -v xz >/dev/null 2>&1; then
+	mkdir -p "$TMP_DIR/debwork/ctrl"
+	(
+		cd "$TMP_DIR/debwork" &&
+		ar x "$DEB" &&
+		tar -C ctrl -xf control.tar.xz &&
+		sed -i 's/^Version: 0.1.167/Version: 0.1.168/' ctrl/control &&
+		tar -C ctrl -cf control.tar control &&
+		xz -f control.tar &&
+		ar rcs "$DEB2" debian-binary control.tar.xz data.tar.xz
+	)
+	"$APTIAN" add --dir="$REPO_DIR" --dist=focal --comp=main "$DEB2" >/dev/null 2>&1
+	[ "$(grep -c '^Package: myci$' "$PACKAGES")" -eq 2 ] || { echo "ERROR: two versions expected in Packages after adding second version" >&2; exit 1; }
+
+	echo "== rm: --version removes only the specified version =="
+	"$APTIAN" rm --dir="$REPO_DIR" --dist=focal --comp=main --version=0.1.167 myci >/dev/null 2>&1
+	grep -q "^Version: 0.1.168$" "$PACKAGES" || { echo "ERROR: version 0.1.168 should remain after removing 0.1.167" >&2; exit 1; }
+	if grep -q "^Version: 0.1.167$" "$PACKAGES"; then
+		echo "ERROR: version 0.1.167 should have been removed" >&2
+		exit 1
+	fi
+	test -f "$REPO_DIR/pool/focal/main/m/myci/myci_0.1.168_all.deb" || { echo "ERROR: 0.1.168 pool file should remain" >&2; exit 1; }
+	test ! -f "$REPO_DIR/pool/focal/main/m/myci/myci_0.1.167_all.deb" || { echo "ERROR: 0.1.167 pool file should have been removed" >&2; exit 1; }
+
+	echo "== rm: without --version removes all versions =="
+	"$APTIAN" rm --dir="$REPO_DIR" --dist=focal --comp=main myci >/dev/null 2>&1
+	if grep -q "^Package: myci$" "$PACKAGES"; then
+		echo "ERROR: all versions of the package should have been removed" >&2
+		exit 1
+	fi
+	if find "$REPO_DIR/pool" -name '*.deb' | grep -q .; then
+		echo "ERROR: pool .deb files should have been removed" >&2
+		exit 1
+	fi
+else
+	echo "NOTE: ar/xz tools not available, skipping multi-version rm test"
+fi
+
 echo "== add must fail immediately when repository is locked =="
 if command -v flock >/dev/null 2>&1; then
 	# hold the lock file from another process for 2 seconds

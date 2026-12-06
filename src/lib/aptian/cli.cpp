@@ -214,12 +214,123 @@ void handle_add_command(utki::span<std::string_view> args)
 } // namespace
 
 namespace {
+void handle_rm_command(utki::span<std::string_view> args)
+{
+	bool help = false;
+	std::string dir;
+	std::string dist;
+	std::string comp;
+	std::string version;
+	unsigned lock_timeout = 0;
+
+	clargs::parser p;
+
+	p.add( //
+		"help"s,
+		"show 'rm' command help information"s,
+		[&]() {
+			help = true;
+			p.stop();
+		}
+	);
+
+	p.add( //
+		'd',
+		"dir"s,
+		"path to base directory of APT repository"s,
+		[&](std::string_view v) {
+			dir = v;
+		}
+	);
+
+	p.add( //
+		"dist"s,
+		"name of *nix distribution, e.g. 'bookworm', 'jammy'"s,
+		[&](std::string_view v) {
+			dist = v;
+		}
+	);
+
+	p.add( //
+		"comp"s,
+		"name of APT component, e.g. 'main'; if not given, remove from all components"s,
+		[&](std::string_view v) {
+			comp = v;
+		}
+	);
+
+	p.add( //
+		"version"s,
+		"version of the package to remove; if not given, remove all versions"s,
+		[&](std::string_view v) {
+			version = v;
+		}
+	);
+
+	p.add( //
+		"lock-timeout"s,
+		"lock waiting timeout in seconds, 0 means fail immediately if the repository is locked by another process"s,
+		[&](std::string_view v) {
+			try {
+				lock_timeout = static_cast<unsigned>(std::stoul(std::string(v)));
+			} catch (const std::exception&) {
+				throw std::invalid_argument(utki::cat("invalid --lock-timeout value: ", v));
+			}
+		}
+	);
+
+	auto packages = p.parse(args);
+
+	if (help) {
+		std::cout << "remove packages from APT repository" << '\n';
+		std::cout << '\n';
+		std::cout << "Usage:" << '\n';
+		std::cout
+			<< "  " << program_name
+			<< " rm [--comp=<component>] [--version=<version>] [--lock-timeout=<seconds>]"
+			<< " --dir=<repo-base-dir> --dist=<distribution> package1 [package2 ...]" << '\n';
+		std::cout << '\n';
+		std::cout << "Options:" << '\n';
+		std::cout << p.description();
+		std::cout << '\n';
+		std::cout << "Example:" << '\n';
+		std::cout
+			<< "  " << program_name
+			<< " rm --dir=/var/www/repo/ --dist=bookworm --comp=main my-package" << '\n';
+		std::cout << std::endl;
+		return;
+	}
+
+	if (dir.empty()) {
+		throw std::invalid_argument("--dir argument is not given");
+	}
+	if (dist.empty()) {
+		throw std::invalid_argument("--dist argument is not given");
+	}
+	if (packages.empty()) {
+		throw std::invalid_argument("no package names given");
+	}
+
+	rm( //
+		fsif::as_dir(dir),
+		dist,
+		comp,
+		version,
+		packages,
+		lock_timeout
+	);
+}
+} // namespace
+
+namespace {
 void handle_command(std::string_view command, utki::span<std::string_view> args)
 {
 	if (command == "init") {
 		handle_init_command(args);
 	} else if (command == "add") {
 		handle_add_command(args);
+	} else if (command == "rm") {
+		handle_rm_command(args);
 	} else {
 		std::stringstream ss;
 		ss << "invalid commad given: " << command;
@@ -235,6 +346,7 @@ void print_commands_list()
 	std::cout << "Commands:" << "\n";
 	std::cout << "  init  initialize APT repository directory structure" << "\n";
 	std::cout << "  add   add debian packages to an APT repository" << "\n";
+	std::cout << "  rm    remove debian packages from an APT repository" << "\n";
 }
 
 void print_help(std::string_view args_description)
