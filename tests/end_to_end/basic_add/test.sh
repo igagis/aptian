@@ -170,6 +170,41 @@ else
 	echo "NOTE: ar/xz tools not available, skipping multi-version rm test"
 fi
 
+echo "== clean: removes orphan pool files but keeps referenced ones =="
+# make sure the package is present (the rm test above may have removed it);
+# re-adding is idempotent
+"$APTIAN" add --dir="$REPO_DIR" --dist=focal --comp=main "$DEB" >/dev/null 2>&1
+
+# plant orphan files in the pool that no Packages file references
+ORPHAN_DIR="$REPO_DIR/pool/focal/main/o/orphan"
+mkdir -p "$ORPHAN_DIR"
+cp "$DEB" "$ORPHAN_DIR/orphan_1.0_all.deb"
+
+echo "   running clean..."
+CLEAN_OUT="$("$APTIAN" clean --dir="$REPO_DIR")"
+echo "$CLEAN_OUT" | grep -q "remove orphan:" || {
+	echo "ERROR: clean should have reported removing the orphan file" >&2
+	echo "$CLEAN_OUT" >&2
+	exit 1
+}
+
+# the orphan must be gone, the referenced package must remain
+test ! -f "$ORPHAN_DIR/orphan_1.0_all.deb" || { echo "ERROR: orphan pool file was not removed by clean" >&2; exit 1; }
+test -f "$REPO_DIR/pool/focal/main/m/myci/myci_0.1.167_all.deb" || {
+	echo "ERROR: referenced pool file was wrongly removed by clean" >&2
+	exit 1
+}
+# the directory emptied by removing the orphan must be pruned
+test ! -d "$ORPHAN_DIR" || { echo "ERROR: empty orphan directory was not pruned" >&2; exit 1; }
+
+echo "== clean: no-op reports 'pool is clean' =="
+CLEAN_OUT="$("$APTIAN" clean --dir="$REPO_DIR")"
+echo "$CLEAN_OUT" | grep -q "pool is clean" || {
+	echo "ERROR: clean should report 'pool is clean' when there are no orphans" >&2
+	echo "$CLEAN_OUT" >&2
+	exit 1
+}
+
 echo "== add must fail immediately when repository is locked =="
 if command -v flock >/dev/null 2>&1; then
 	# hold the lock file from another process for 2 seconds

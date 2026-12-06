@@ -37,6 +37,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.*/
 #include <map>
 #include <sys/file.h> // for flock()
 #include <thread>
+#include <unordered_set>
 #include <unistd.h> // for close()
 
 #include <fsif/native_file.hpp>
@@ -1055,6 +1056,182 @@ void aptian::rm( //
 	}
 
 	std::filesystem::remove_all(dirs.tmp);
+
+	std::cout << "done" << std::endl;
+}
+
+namespace {
+// Recursively removes empty subdirectories under `root` (bottom-up), so that
+// directories left empty after removing orphan pool files are pruned.
+// `root` itself is not removed.
+void prune_empty_subdirs(const std::filesystem::path& root)
+{
+	std::error_code ec;
+
+	// collect subdirectories first, since we remove them while iterating
+	std::vector<std::filesystem::path> subdirs;
+	for (const auto& entry : std::filesystem::directory_iterator(root, ec)) {
+		if (ec) {
+			break;
+		}
+		if (entry.is_directory()) {
+			subdirs.emplace_back(entry);
+		}
+	}
+
+	for (const auto& subdir : subdirs) {
+		// prune the children first, so that this directory may become empty
+		prune_empty_subdirs(subdir);
+		// remove() only succeeds if the directory is empty
+		std::filesystem::remove(subdir, ec);
+	}
+}
+} // namespace
+
+void aptian::clean( //
+	std::string_view dir,
+	std::string_view dist,
+	unsigned lock_timeout
+)
+{
+	utki::assert(!dir.empty());
+
+	// validate that dir is an aptian repository (throws if aptian.conf is missing).
+	// the GPG key is not needed for cleaning, so the configuration is not retained
+	configuration{dir};
+
+	const std::string base(dir);
+
+	// determine which distributions to clean
+	std::vector<std::string> dists;
+	if (!dist.empty()) {
+		auto dist_path = utki::cat(base, dists_subdir, fsif::as_dir(dist));
+		// NOTE: fsif::is_dir() is a purely syntactic check (trailing slash), so
+		// exists() must be used to detect whether the dist directory is really there
+		if (!fsif::native_file(dist_path).exists()) {
+			throw std::invalid_argument( //
+				utki::cat("dist directory ", dists_subdir, fsif::as_dir(dist), " does not exist")
+			);
+		}
+		dists.emplace_back(dist);
+	} else {
+		auto dists_dir = utki::cat(base, dists_subdir);
+		if (fsif::native_file(dists_dir).exists()) {
+			for (const auto& f : fsif::native_file(dists_dir).list_dir()) {
+				if (!fsif::is_dir(f)) {
+					continue;
+				}
+				auto dist_name = fsif::as_file(f);
+				// skip transaction staging/backup directories (see dist_transaction)
+				if (dist_name.ends_with("-tmp") || dist_name.ends_with("-old")) {
+					continue;
+				}
+				dists.emplace_back(dist_name);
+			}
+		}
+	}
+
+	size_t total_removed = 0;
+
+	for (const auto& d : dists) {
+		// lock the dist so that concurrent add/rm do not interfere: add copies
+		// files into the pool before updating the Packages file, so an unlocked
+		// clean could delete files that are just being added
+		dist_lock lock( //
+			utki::cat(base, dists_subdir, fsif::as_file(d), ".lock"),
+			lock_timeout
+		);
+
+		// collect all pool paths referenced by any Packages file of this dist.
+		// the Filename field holds the pool-relative path, e.g.
+		// "pool/focal/main/m/myci/myci_0.1.167_all.deb"
+		std::unordered_set<std::string> referenced;
+
+		auto dist_path = utki::cat(base, dists_subdir, fsif::as_dir(d));
+
+		// iterate over all components of this dist
+		for (const auto& comp_entry : fsif::native_file(dist_path).list_dir()) {
+			if (!fsif::is_dir(comp_entry)) {
+				continue;
+			}
+
+			auto comp_path = utki::cat(dist_path, fsif::as_dir(fsif::as_file(comp_entry)));
+
+			for (const auto& f : fsif::native_file(comp_path).list_dir()) {
+				if (!fsif::is_dir(f) || !f.starts_with(binary_prefix)) {
+					continue;
+				}
+
+				auto packages_path = utki::cat(comp_path, f, packages_filename);
+
+				fsif::native_file packages_file(packages_path);
+				if (!packages_file.exists()) {
+					continue;
+				}
+
+				for (const auto& p : read_packages_file(packages_file)) {
+					if (!p.fields.filename.empty()) {
+						referenced.insert(p.fields.filename);
+					}
+				}
+			}
+		}
+
+		// walk pool/<dist>/ and remove files that are not referenced by any
+		// Packages file
+		auto pool_dist_path = utki::cat(base, pool_subdir, fsif::as_dir(d));
+
+		fsif::native_file pool_dist_file(pool_dist_path);
+		if (!pool_dist_file.exists()) {
+			// no pool for this dist, nothing to clean
+			continue;
+		}
+
+		size_t removed = 0;
+
+		for (const auto& entry : std::filesystem::recursive_directory_iterator(pool_dist_path)) {
+			if (!entry.is_regular_file()) {
+				continue;
+			}
+
+			// compute the path relative to the repo base to match the Filename
+			// field format. All paths returned by the iterator start with `base`,
+			// since pool_dist_path is built from `base`
+			auto path_str = entry.path().string();
+			if (!path_str.starts_with(base)) {
+				continue;
+			}
+			auto rel = path_str.substr(base.size());
+
+			if (referenced.contains(rel)) {
+				// still referenced, keep
+				continue;
+			}
+
+			// orphan file - remove it
+			std::cout << "remove orphan: " << rel << std::endl;
+			std::error_code ec;
+			std::filesystem::remove(entry.path(), ec);
+			if (!ec) {
+				++removed;
+			}
+		}
+
+		// prune directories that became empty after removing orphan files
+		prune_empty_subdirs(pool_dist_path);
+
+		if (removed > 0) {
+			std::cout << "dist " << d << ": removed " << removed << " orphan file(s)" << std::endl;
+		}
+
+		total_removed += removed;
+	}
+
+	if (total_removed == 0) {
+		std::cout << "pool is clean" << std::endl;
+	} else {
+		std::cout << "removed " << total_removed << " orphan file(s) in total" << std::endl;
+	}
 
 	std::cout << "done" << std::endl;
 }

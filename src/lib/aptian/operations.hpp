@@ -53,4 +53,12 @@ void rm( //
 	unsigned lock_timeout = 0
 );
 
+void clean( //
+	std::string_view dir,
+	// distribution to clean the pool of; empty - clean all distributions
+	std::string_view dist,
+	// lock waiting timeout in seconds; 0 - fail immediately if the repository is locked
+	unsigned lock_timeout = 0
+);
+
 } // namespace aptian
