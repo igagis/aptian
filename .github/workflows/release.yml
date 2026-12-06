@@ -1,4 +1,4 @@
-name: make release
+name: release
 on:
   workflow_dispatch:
     inputs:
@@ -9,58 +9,16 @@ on:
         type: choice
         options:
         - patch
-        - release
+        - any
       message:
-        description: 'Release message for patch, will be added to debian/changelog'
+        description: 'Release message, required for patch (will be added to debian/changelog), ignored for any.'
         required: false
         type: string
-env:
-  MYCI_GIT_PASSWORD: ${{ secrets.MYCI_GIT_PASSWORD }}
-  DEBEMAIL: ${{ vars.DEBEMAIL }}
-  DEBFULLNAME: ${{ vars.DEBFULLNAME }}
 jobs:
   release:
-    runs-on: ubuntu-latest
-    name: make ${{ inputs.type }}
-    strategy:
-      fail-fast: true
-      matrix:
-        include:
-          - {os: debian, codename: bookworm, image_owner: }
-    container: ${{ matrix.image_owner }}${{ matrix.os }}:${{ matrix.codename }}
-    steps:
-      - name: error if not main branch
-        if: github.ref != 'refs/heads/main'
-        run: exit 1
-      - name: check patch inputs
-        if: ${{ inputs.type == 'patch' }}
-        run: |
-          if [ -z "${{ inputs.message }}" ]; then
-            echo "ERROR: message is empty! For releasing a patch a message is required"
-            exit 1
-          fi
-      - name: add cppfw deb repo
-        uses: myci-actions/add-deb-repo@main
-        with:
-          repo: deb https://gagis.hopto.org/repo/cppfw/${{ matrix.os }} ${{ matrix.codename }} main
-          repo-name: cppfw
-          keys-asc: https://gagis.hopto.org/repo/cppfw/pubkey.gpg
-          install: myci git
-      - name: git clone
-        uses: myci-actions/checkout@main
-        with:
-          submodules: false
-      - name: set git identity
-        run: |
-          git config user.email $DEBEMAIL
-          git config user.name "$DEBFULLNAME"
-      - name: checkout main branch
-        run: git checkout main
-      - name: patch
-        if: ${{ inputs.type == 'patch' }}
-        run: |
-          myci-release-patch.sh "${{ inputs.message }}"
-      - name: release
-        if: ${{ inputs.type == 'release' }}
-        run: |
-          myci-release.sh
+    uses: cppfw/myci/.github/workflows/release.yml@main
+    with:
+      type: ${{ inputs.type }}
+      message: "${{ inputs.message }}"
+    secrets:
+      MYCI_GIT_ACCESS_TOKEN: ${{ secrets.MYCI_GIT_ACCESS_TOKEN }}
