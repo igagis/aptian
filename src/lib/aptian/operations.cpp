@@ -42,7 +42,8 @@ using namespace aptian;
 /*
 For APT repository format info refer to: https://wiki.debian.org/DebianRepository/Format
 
-TODO(1): source repository is not supported at the moment, only binary.
+NOTE: source repository is not supported at the moment, only binary.
+See https://github.com/igagis/aptian/issues/19
 
 APT repository directory structure:
 
