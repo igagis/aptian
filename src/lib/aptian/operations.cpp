@@ -23,6 +23,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.*/
 #include <algorithm>
 #include <filesystem>
 #include <iostream>
+#include <iterator>
 #include <map>
 
 #include <fsif/native_file.hpp>
@@ -247,6 +248,45 @@ std::vector<unadded_package> prepare_control_info(utki::span<const std::string> 
 } // namespace
 
 namespace {
+bool files_identical(std::string_view path1, std::string_view path2)
+{
+	fsif::native_file f1(path1);
+	fsif::native_file f2(path2);
+
+	fsif::file::guard g1(f1, fsif::mode::read);
+	fsif::file::guard g2(f2, fsif::mode::read);
+
+	// cheap check first: different sizes means different files
+	if (f1.size() != f2.size()) {
+		return false;
+	}
+
+	constexpr auto buf_size = 0x10000;
+	std::vector<uint8_t> buf1(buf_size);
+	std::vector<uint8_t> buf2(buf_size);
+
+	for (;;) {
+		auto num_bytes1 = f1.read(buf1);
+		auto num_bytes2 = f2.read(buf2);
+		if (num_bytes1 != num_bytes2) {
+			// one file reached EOF earlier than the other
+			return false;
+		}
+		if (num_bytes1 == 0) {
+			// EOF reached on both, files are identical
+			return true;
+		}
+		// NOTE: std::equal with explicit range instead of buf1 == buf2, because
+		// the buffers may hold stale data beyond num_bytes1 (last chunk is
+		// partial), and only the bytes actually read should be compared
+		if (!std::equal(buf1.begin(), std::next(buf1.begin(), num_bytes1), buf2.begin())) {
+			return false;
+		}
+	}
+}
+}
+
+namespace {
 void add_packages_to_pool(utki::span<const unadded_package> packages, const repo_dirs& dirs)
 {
 	for (const auto& p : packages) {
@@ -254,12 +294,9 @@ void add_packages_to_pool(utki::span<const unadded_package> packages, const repo
 		auto path = utki::cat(dirs.base, filename);
 
 		if (fsif::native_file(path).exists()) {
-			auto hashes = get_file_hashes(dirs, path);
-
-			// TODO(2): compare files byte by byte instead of comparing hashes
-			if (hashes == p.hashes) {
+			if (files_identical(path, p.file_path)) {
 				std::cout << "package " << p.pkg.fields.filename
-						  << " already exists in the pool and has same hash sums, skip adding" << std::endl;
+						  << " already exists in the pool and has same content, skip adding" << std::endl;
 				continue;
 			}
 

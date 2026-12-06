@@ -105,4 +105,17 @@ echo "== re-running add must be idempotent (skip existing) =="
 "$APTIAN" add --dir="$REPO_DIR" --dist=focal --comp=main "$DEB"
 grep -c "^Package: myci$" "$PACKAGES" | grep -q "^1$" || { echo "ERROR: duplicate package entry after re-add" >&2; exit 1; }
 
+echo "== adding a different file with same name must fail =="
+POOL_DEB="$REPO_DIR/pool/focal/main/m/myci/myci_0.1.167_all.deb"
+cp "$DEB" "$DEB.bak"
+printf 'CORRUPTED' >> "$POOL_DEB"
+if "$APTIAN" add --dir="$REPO_DIR" --dist=focal --comp=main "$DEB" >/dev/null 2>&1; then
+	echo "ERROR: adding a different file with same name should have failed" >&2
+	mv "$DEB.bak" "$DEB"
+	exit 1
+fi
+mv "$DEB.bak" "$DEB"
+# restore the pool file to its original content for cleanliness
+cp "$DEB" "$POOL_DEB"
+
 echo "basic_add end-to-end test PASSED"
