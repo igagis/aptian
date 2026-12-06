@@ -21,4 +21,4 @@ jobs:
       type: ${{ inputs.type }}
       message: "${{ inputs.message }}"
     secrets:
-      MYCI_GIT_ACCESS_TOKEN: ${{ secrets.MYCI_GIT_PASSWORD }}
+      MYCI_GIT_ACCESS_TOKEN: ${{ secrets.MYCI_GIT_ACCESS_TOKEN }}
