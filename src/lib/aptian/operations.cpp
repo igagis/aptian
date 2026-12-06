@@ -20,6 +20,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.*/
 
 #include "operations.hpp"
 
+#include <algorithm>
 #include <filesystem>
 #include <iostream>
 #include <map>
@@ -325,11 +326,8 @@ public:
 
 		auto& packages = this->get_arch(arch);
 
-		// TODO(3): use std::ranges::find_if() when ubuntu focal support can be dropped
-		// NOLINTNEXTLINE(modernize-use-ranges, "ranges not supported in gcc from ubuntu focal")
-		auto i = std::find_if( //
-			packages.begin(),
-			packages.end(),
+		auto i = std::ranges::find_if( //
+			packages,
 			[&](const auto& p) {
 				return //
 					p.fields.package == pkg.fields.package && //
