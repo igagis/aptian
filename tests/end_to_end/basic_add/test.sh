@@ -56,6 +56,12 @@ echo "== aptian add =="
 
 echo "== verifying repository structure =="
 
+# the transaction must not leave staging/backup directories behind
+if find "$REPO_DIR/dists" \( -name '*-tmp' -o -name '*-old' \) | grep -q .; then
+	echo "ERROR: leftover transaction staging/backup directories in dists/" >&2
+	exit 1
+fi
+
 PACKAGES="$REPO_DIR/dists/focal/main/binary-all/Packages"
 test -f "$PACKAGES" || { echo "ERROR: $PACKAGES not created" >&2; exit 1; }
 test -f "$PACKAGES.gz" || { echo "ERROR: $PACKAGES.gz not created" >&2; exit 1; }
@@ -117,5 +123,24 @@ fi
 mv "$DEB.bak" "$DEB"
 # restore the pool file to its original content for cleanliness
 cp "$DEB" "$POOL_DEB"
+
+echo "== failed add must leave dist untouched (transaction) =="
+DIST_SNAP="$TMP_DIR/dist-snap"
+cp -r "$REPO_DIR/dists/focal" "$DIST_SNAP"
+# break the gpg key so that Release signing fails inside the transaction
+sed -i 's/gpg{.*}/gpg{nonexistent-key@example.com}/' "$REPO_DIR/aptian.conf"
+if "$APTIAN" add --dir="$REPO_DIR" --dist=focal --comp=main "$DEB" >/dev/null 2>&1; then
+	echo "ERROR: add with invalid gpg key should have failed" >&2
+	exit 1
+fi
+diff -r "$DIST_SNAP" "$REPO_DIR/dists/focal" || {
+	echo "ERROR: dist directory was modified by the failed add" >&2
+	exit 1
+}
+# no staging/backup directories must be left behind
+if find "$REPO_DIR/dists" \( -name '*-tmp' -o -name '*-old' \) | grep -q .; then
+	echo "ERROR: leftover transaction staging/backup directories after failed add" >&2
+	exit 1
+fi
 
 echo "basic_add end-to-end test PASSED"

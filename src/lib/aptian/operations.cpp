@@ -21,7 +21,12 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.*/
 #include "operations.hpp"
 
 #include <algorithm>
+#include <exception>
 #include <filesystem>
+#if defined(__linux__)
+#include <fcntl.h> // for AT_FDCWD
+#include <linux/fs.h> // for RENAME_EXCHANGE
+#endif
 #include <iostream>
 #include <iterator>
 #include <map>
@@ -605,6 +610,138 @@ void create_release_file(const repo_dirs& dirs, std::string_view dist, std::stri
 }
 } // namespace
 
+namespace {
+#if defined(__linux__)
+/**
+ * @brief Atomically exchanges two filesystem paths.
+ *
+ * Wrapper around the renameat2() syscall with the RENAME_EXCHANGE flag
+ * (Linux >= 3.15, glibc >= 2.28). It swaps the directory entries of the two
+ * paths in a single atomic operation: after the call, path1 holds whatever
+ * path2 held before and vice versa.
+ *
+ * This is used to swap the staged dist directory in place of the real one
+ * without any window where the dist directory is missing: a plain
+ * rename(staging, dist) is not possible while dist exists (rename() fails
+ * with ENOTEMPTY on non-empty target directories), and the fallback
+ * two-step rename(dist, backup) + rename(staging, dist) leaves a tiny window
+ * where dist does not exist.
+ *
+ * @return true if the exchange succeeded, false otherwise (in which case the
+ * caller should fall back to the two-step rename).
+ */
+bool rename_exchange(const std::filesystem::path& path1, const std::filesystem::path& path2)
+{
+	if (::renameat2(AT_FDCWD, path1.c_str(), AT_FDCWD, path2.c_str(), RENAME_EXCHANGE) != 0) {
+		return false;
+	}
+	return true;
+}
+#endif
+
+std::filesystem::path strip_trailing_separators(std::filesystem::path path)
+{
+	// NOTE: std::filesystem::path::filename() returns an empty string for paths
+	// ending with a separator, so strip them off before using filename()
+	auto s = path.string();
+	while (s.size() > 1 && (s.back() == '/' || s.back() == '\\')) {
+		s.pop_back();
+	}
+	return std::filesystem::path(s);
+}
+
+// Performs modifications to the dists/<dist> directory as a transaction:
+// all changes are first applied to a temporary staging copy of the dist
+// directory, and only after everything succeeds the staging directory is
+// atomically swapped in place of the real one. This avoids leaving the
+// repository in a corrupted state if the process is interrupted in the middle
+// due to an error.
+// See https://github.com/igagis/aptian/issues/8
+class dist_transaction
+{
+	std::filesystem::path dist_path;
+	std::filesystem::path staging_path;
+	std::filesystem::path backup_path;
+
+public:
+	dist_transaction(std::filesystem::path dist_path) :
+		dist_path(strip_trailing_separators(std::move(dist_path)))
+	{
+		// staging and backup directories are siblings of the dist directory,
+		// so that rename() happens within the same filesystem and is atomic
+		this->staging_path = this->dist_path.parent_path() / (this->dist_path.filename().string() + "-tmp");
+		this->backup_path = this->dist_path.parent_path() / (this->dist_path.filename().string() + "-old");
+
+		// clean up leftover staging/backup directories from a previously
+		// interrupted run
+		std::filesystem::remove_all(this->staging_path);
+		std::filesystem::remove_all(this->backup_path);
+
+		if (std::filesystem::exists(this->dist_path)) {
+			// stage a copy of the current dist directory
+			std::filesystem::copy( //
+				this->dist_path,
+				this->staging_path,
+				std::filesystem::copy_options::recursive
+			);
+		} else {
+			// first add: dist directory does not exist yet
+			std::filesystem::create_directories(this->dist_path);
+		}
+	}
+
+	dist_transaction(const dist_transaction&) = delete;
+	dist_transaction& operator=(const dist_transaction&) = delete;
+
+	~dist_transaction()
+	{
+		// if an exception was thrown, drop the staging directory and leave the
+		// original dist directory untouched
+		if (std::uncaught_exceptions() != 0) {
+			std::error_code ec;
+			std::filesystem::remove_all(this->staging_path, ec);
+			return;
+		}
+
+		// swap the staging directory in place of the dist directory
+		try {
+			if (!std::filesystem::exists(this->dist_path)) {
+				// dist directory was removed in the meantime, nothing to swap with
+				std::filesystem::rename(this->staging_path, this->dist_path);
+			} else {
+#if defined(__linux__)
+				if (rename_exchange(this->dist_path, this->staging_path)) {
+					// atomic exchange succeeded: the staging path now holds the old
+					// dist directory content, so just remove it
+					std::filesystem::remove_all(this->staging_path);
+				} else
+#endif
+				{
+					// fallback: two-step rename. NOTE: there is a tiny window
+					// between the two renames where the dist directory does not
+					// exist
+					std::filesystem::rename(this->dist_path, this->backup_path);
+					std::filesystem::rename(this->staging_path, this->dist_path);
+					std::filesystem::remove_all(this->backup_path);
+				}
+			}
+		} catch (const std::exception& e) {
+			// NOTE: destructors must not throw; report the error and leave the
+			// staging directory in place so it can be recovered manually
+			std::cerr << "error: failed to swap dist directory: " << e.what() << std::endl;
+			std::cerr << "staged changes are kept in " << this->staging_path.string() << std::endl;
+		}
+	}
+
+	// returns the path of the staging directory, which should be used as the
+	// dist directory for all modifications
+	const std::filesystem::path& get_staging_path() const noexcept
+	{
+		return this->staging_path;
+	}
+};
+}
+
 void aptian::add(
 	std::string_view dir,
 	std::string_view dist,
@@ -632,9 +769,19 @@ void aptian::add(
 
 	add_packages_to_pool(unadded_packages, dirs);
 
-	add_to_architectures(std::move(unadded_packages), dirs);
+	{
+		// modify the dist directory transactionally
+		dist_transaction transaction(std::filesystem::path(dirs.dist));
 
-	create_release_file(dirs, dist, config.get_gpg());
+		// redirect all dist modifications to the staging directory
+		auto staging_dirs = dirs;
+		staging_dirs.dist = fsif::as_dir(transaction.get_staging_path().string());
+		staging_dirs.comp = utki::cat(staging_dirs.dist, fsif::as_dir(comp));
+
+		add_to_architectures(std::move(unadded_packages), staging_dirs);
+
+		create_release_file(staging_dirs, dist, config.get_gpg());
+	}
 
 	std::filesystem::remove_all(dirs.tmp);
 
