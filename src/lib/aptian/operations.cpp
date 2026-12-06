@@ -21,15 +21,23 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.*/
 #include "operations.hpp"
 
 #include <algorithm>
+#include <cerrno>
+#include <chrono>
+#include <cstring>
 #include <exception>
 #include <filesystem>
 #if defined(__linux__)
 #include <fcntl.h> // for AT_FDCWD
 #include <linux/fs.h> // for RENAME_EXCHANGE
+#else
+#include <fcntl.h> // for open()
 #endif
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <sys/file.h> // for flock()
+#include <thread>
+#include <unistd.h> // for close()
 
 #include <fsif/native_file.hpp>
 #include <tml/tree.hpp>
@@ -639,6 +647,91 @@ bool rename_exchange(const std::filesystem::path& path1, const std::filesystem::
 }
 #endif
 
+/**
+ * @brief Exclusive lock on an APT repository distribution.
+ *
+ * The lock is implemented with flock() on the <base>/dists/<dist>.lock file.
+ *
+ * NOTE: the lock file is placed *outside* the dists/<dist> directory (as a
+ * sibling, <dist>.lock), because the dist directory is swapped atomically by
+ * dist_transaction (see https://github.com/igagis/aptian/issues/8): a lock
+ * file inside the dist directory would be moved away together with it, and
+ * other processes would then lock a different file, defeating the purpose.
+ *
+ * flock() locks are released automatically by the kernel when the process
+ * terminates (even if killed), so no stale lock cleanup is needed.
+ *
+ * If the lock cannot be acquired immediately:
+ * - timeout == 0: fail immediately with an error (default behavior)
+ * - timeout > 0: retry until the given number of seconds elapses
+ *
+ * See https://github.com/igagis/aptian/issues/7
+ */
+class dist_lock
+{
+	int fd = -1;
+
+public:
+	dist_lock(std::string_view lock_path, unsigned timeout_sec)
+	{
+		// ensure the directory for the lock file exists
+		std::filesystem::create_directories(fsif::dir(lock_path));
+
+		std::string lock_path_str(lock_path);
+
+		this->fd = ::open(lock_path_str.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+		if (this->fd == -1) {
+			throw std::runtime_error( //
+				utki::cat("could not open lock file ", lock_path_str, ": ", std::strerror(errno))
+			);
+		}
+
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(timeout_sec);
+
+		for (;;) {
+			if (::flock(this->fd, LOCK_EX | LOCK_NB) == 0) {
+				// lock acquired
+				return;
+			}
+
+			if (errno != EWOULDBLOCK) {
+				const auto err = errno;
+				::close(this->fd);
+				this->fd = -1;
+				throw std::runtime_error( //
+					utki::cat("could not lock ", lock_path_str, ": ", std::strerror(err))
+				);
+			}
+
+			if (std::chrono::steady_clock::now() >= deadline) {
+				// lock is held by another process and the waiting timeout has elapsed
+				::close(this->fd);
+				this->fd = -1;
+				throw std::runtime_error( //
+					utki::cat(
+						"repository is locked by another process: ",
+						lock_path_str,
+						" (use --lock-timeout to wait for the lock)"
+					)
+				);
+			}
+
+			std::this_thread::sleep_for(std::chrono::milliseconds(100));
+		}
+	}
+
+	dist_lock(const dist_lock&) = delete;
+	dist_lock& operator=(const dist_lock&) = delete;
+
+	~dist_lock()
+	{
+		if (this->fd != -1) {
+			// closing the file descriptor releases the flock() lock
+			::close(this->fd);
+		}
+	}
+};
+
 std::filesystem::path strip_trailing_separators(std::filesystem::path path)
 {
 	// NOTE: std::filesystem::path::filename() returns an empty string for paths
@@ -742,17 +835,30 @@ public:
 };
 }
 
-void aptian::add(
+void aptian::add( //
 	std::string_view dir,
 	std::string_view dist,
 	std::string_view comp,
-	utki::span<const std::string> package_paths
+	utki::span<const std::string> package_paths,
+	unsigned lock_timeout
 )
 {
 	utki::assert(!dir.empty());
 	utki::assert(!dist.empty());
 	utki::assert(!comp.empty());
 	utki::assert(!package_paths.empty());
+
+	// lock the dist before accessing the repository, so that concurrent runs
+	// do not interfere with each other
+	// NOTE: the lock file is a sibling of the dist directory, not inside it,
+	// because the dist directory is swapped atomically by the transaction
+	// NOTE: fsif::not_dir() cannot be used here, because it strips whole
+	// directory paths, so fsif::as_file() is used to get the dist name without
+	// the trailing slash
+	dist_lock lock( //
+		utki::cat(dir, dists_subdir, fsif::as_file(dist), ".lock"),
+		lock_timeout
+	);
 
 	configuration config(dir);
 

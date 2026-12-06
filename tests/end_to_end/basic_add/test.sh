@@ -124,6 +124,23 @@ mv "$DEB.bak" "$DEB"
 # restore the pool file to its original content for cleanliness
 cp "$DEB" "$POOL_DEB"
 
+echo "== add must fail immediately when repository is locked =="
+if command -v flock >/dev/null 2>&1; then
+	# hold the lock file from another process for 2 seconds
+	flock -x "$REPO_DIR/dists/focal.lock" -c 'sleep 2' &
+	FLOCK_PID=$!
+	sleep 0.3
+	if "$APTIAN" add --dir="$REPO_DIR" --dist=focal --comp=main "$DEB" >/dev/null 2>&1; then
+		echo "ERROR: add should have failed while the repository is locked" >&2
+		kill $FLOCK_PID 2>/dev/null || true
+		wait $FLOCK_PID 2>/dev/null || true
+		exit 1
+	fi
+	wait $FLOCK_PID 2>/dev/null || true
+else
+	echo "NOTE: flock command not available, skipping lock test"
+fi
+
 echo "== failed add must leave dist untouched (transaction) =="
 DIST_SNAP="$TMP_DIR/dist-snap"
 cp -r "$REPO_DIR/dists/focal" "$DIST_SNAP"

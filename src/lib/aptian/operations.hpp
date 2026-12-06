@@ -36,7 +36,9 @@ void add( //
 	std::string_view dir,
 	std::string_view dist,
 	std::string_view comp,
-	utki::span<const std::string> package_paths
+	utki::span<const std::string> package_paths,
+	// lock waiting timeout in seconds; 0 - fail immediately if the repository is locked
+	unsigned lock_timeout = 0
 );
 
 } // namespace aptian

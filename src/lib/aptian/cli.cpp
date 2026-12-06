@@ -119,6 +119,7 @@ void handle_add_command(utki::span<std::string_view> args)
 	std::string dir;
 	std::string dist;
 	std::string comp;
+	unsigned lock_timeout = 0;
 
 	clargs::parser p;
 
@@ -156,6 +157,18 @@ void handle_add_command(utki::span<std::string_view> args)
 		}
 	);
 
+	p.add( //
+		"lock-timeout"s,
+		"lock waiting timeout in seconds, 0 means fail immediately if the repository is locked by another process"s,
+		[&](std::string_view v) {
+			try {
+				lock_timeout = static_cast<unsigned>(std::stoul(std::string(v)));
+			} catch (const std::exception&) {
+				throw std::invalid_argument(utki::cat("invalid --lock-timeout value: ", v));
+			}
+		}
+	);
+
 	auto packages = p.parse(args);
 
 	if (help) {
@@ -164,8 +177,8 @@ void handle_add_command(utki::span<std::string_view> args)
 		std::cout << "Usage:" << '\n';
 		std::cout
 			<< "  " << program_name
-			<< " add --dir=<repo-base-dir> --dist=<distribution> --comp=<component> package1.deb [package2.deb ...]"
-			<< '\n';
+			<< " add [--lock-timeout=<seconds>] --dir=<repo-base-dir> --dist=<distribution> --comp=<component>"
+			<< " package1.deb [package2.deb ...]" << '\n';
 		std::cout << '\n';
 		std::cout << "Options:" << '\n';
 		std::cout << p.description();
@@ -194,7 +207,8 @@ void handle_add_command(utki::span<std::string_view> args)
 		fsif::as_dir(dir),
 		dist,
 		comp,
-		packages
+		packages,
+		lock_timeout
 	);
 }
 } // namespace
