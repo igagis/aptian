@@ -52,11 +52,7 @@ void configuration::create(std::string_view dir, std::string_view gpg, bool forc
 
 	if (cfg_file.exists() && !force) {
 		throw std::invalid_argument(
-			utki::cat(
-				"configuration file ",
-				cfg_path,
-				" already exists. Use --force to overwrite it."
-			)
+			utki::cat("configuration file ", cfg_path, " already exists. Use --force to overwrite it.")
 		);
 	}
 

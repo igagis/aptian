@@ -175,10 +175,9 @@ void handle_add_command(utki::span<std::string_view> args)
 		std::cout << "add packages to APT repository" << '\n';
 		std::cout << '\n';
 		std::cout << "Usage:" << '\n';
-		std::cout
-			<< "  " << program_name
-			<< " add [--lock-timeout=<seconds>] --dir=<repo-base-dir> --dist=<distribution> --comp=<component>"
-			<< " package1.deb [package2.deb ...]" << '\n';
+		std::cout << "  " << program_name
+				  << " add [--lock-timeout=<seconds>] --dir=<repo-base-dir> --dist=<distribution> --comp=<component>"
+				  << " package1.deb [package2.deb ...]" << '\n';
 		std::cout << '\n';
 		std::cout << "Options:" << '\n';
 		std::cout << p.description();
@@ -285,18 +284,14 @@ void handle_rm_command(utki::span<std::string_view> args)
 		std::cout << "remove packages from APT repository" << '\n';
 		std::cout << '\n';
 		std::cout << "Usage:" << '\n';
-		std::cout
-			<< "  " << program_name
-			<< " rm [--comp=<component>] [--version=<version>] [--lock-timeout=<seconds>]"
-			<< " --dir=<repo-base-dir> --dist=<distribution> package1 [package2 ...]" << '\n';
+		std::cout << "  " << program_name << " rm [--comp=<component>] [--version=<version>] [--lock-timeout=<seconds>]"
+				  << " --dir=<repo-base-dir> --dist=<distribution> package1 [package2 ...]" << '\n';
 		std::cout << '\n';
 		std::cout << "Options:" << '\n';
 		std::cout << p.description();
 		std::cout << '\n';
 		std::cout << "Example:" << '\n';
-		std::cout
-			<< "  " << program_name
-			<< " rm --dir=/var/www/repo/ --dist=bookworm --comp=main my-package" << '\n';
+		std::cout << "  " << program_name << " rm --dir=/var/www/repo/ --dist=bookworm --comp=main my-package" << '\n';
 		std::cout << std::endl;
 		return;
 	}
@@ -375,13 +370,11 @@ void handle_clean_command(utki::span<std::string_view> args)
 	if (help) {
 		std::cout << "clean APT repository pool" << '\n';
 		std::cout << '\n';
-		std::cout
-			<< "Removes all files from the pool that are not referenced by any Packages file." << '\n';
+		std::cout << "Removes all files from the pool that are not referenced by any Packages file." << '\n';
 		std::cout << '\n';
 		std::cout << "Usage:" << '\n';
-		std::cout
-			<< "  " << program_name
-			<< " clean [--dist=<distribution>] [--lock-timeout=<seconds>] --dir=<repo-base-dir>" << '\n';
+		std::cout << "  " << program_name
+				  << " clean [--dist=<distribution>] [--lock-timeout=<seconds>] --dir=<repo-base-dir>" << '\n';
 		std::cout << '\n';
 		std::cout << "Options:" << '\n';
 		std::cout << p.description();

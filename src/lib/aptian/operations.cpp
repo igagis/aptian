@@ -27,21 +27,21 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.*/
 #include <exception>
 #include <filesystem>
 #if defined(__linux__)
-#include <fcntl.h> // for AT_FDCWD
-#include <linux/fs.h> // for RENAME_EXCHANGE
+#	include <fcntl.h> // for AT_FDCWD
+#	include <linux/fs.h> // for RENAME_EXCHANGE
 #else
-#include <fcntl.h> // for open()
+#	include <fcntl.h> // for open()
 #endif
 #include <iostream>
 #include <iterator>
 #include <map>
-#include <sys/file.h> // for flock()
 #include <thread>
 #include <unordered_set>
-#include <unistd.h> // for close()
 
 #include <fsif/native_file.hpp>
+#include <sys/file.h> // for flock()
 #include <tml/tree.hpp>
+#include <unistd.h> // for close()
 #include <utki/debug.hpp>
 #include <utki/string.hpp>
 #include <utki/util.hpp>
@@ -309,7 +309,7 @@ bool files_identical(std::string_view path1, std::string_view path2)
 		}
 	}
 }
-}
+} // namespace
 
 namespace {
 void add_packages_to_pool(utki::span<const unadded_package> packages, const repo_dirs& dirs)
@@ -567,7 +567,8 @@ public:
 				if ( //
 					i->fields.package == package_name && //
 					(version.empty() || i->fields.version == version)
-				) {
+				)
+				{
 					std::cout << "remove " << i->fields.package << "(version: " << i->fields.version
 							  << ", arch: " << arch << ")" << std::endl;
 
@@ -612,8 +613,8 @@ public:
 				if (latest_it->second == p.fields.version) {
 					kept.emplace_back(std::move(p));
 				} else {
-					std::cout << "remove " << p.fields.package << "(version: " << p.fields.version
-							  << ", arch: " << arch << ")" << std::endl;
+					std::cout << "remove " << p.fields.package << "(version: " << p.fields.version << ", arch: " << arch
+							  << ")" << std::endl;
 					removed.emplace_back(std::move(p));
 				}
 			}
@@ -1103,7 +1104,7 @@ public:
 		return this->staging_path;
 	}
 };
-}
+} // namespace
 
 void aptian::add( //
 	std::string_view dir,
@@ -1599,8 +1600,8 @@ void aptian::prune( //
 
 		std::filesystem::remove_all(dirs.tmp);
 
-		std::cout << "dist " << d << ": pruned " << pruned << " version(s), removed " << cleaned
-				  << " orphan file(s)" << std::endl;
+		std::cout << "dist " << d << ": pruned " << pruned << " version(s), removed " << cleaned << " orphan file(s)"
+				  << std::endl;
 
 		total_pruned += pruned;
 	}

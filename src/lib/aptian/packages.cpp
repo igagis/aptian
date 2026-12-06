@@ -53,13 +53,12 @@ package::package(std::string_view control) :
 			// in the middle of a package terminates it when parsing Packages file
 			continue;
 		}
-		if (
-			line.starts_with(package_entry) || //
+		if (line.starts_with(package_entry) || //
 			line.starts_with(filename_entry) || //
 			line.starts_with(version_entry) || //
 			line.starts_with(source_entry) || //
-			line.starts_with(architecture_entry)
-		) {
+			line.starts_with(architecture_entry))
+		{
 			continue;
 		}
 		this->control.emplace_back(line);
